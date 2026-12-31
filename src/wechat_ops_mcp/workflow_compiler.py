@@ -38,11 +38,49 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
         json.dump({"mcpServers": mcp_servers}, f, ensure_ascii=False, indent=2)
     generated.append(mcp_json_path)
 
-    # 2. Remote locked endpoints guide (Archetypes A & B)
-    ep_lines = [
-        "# 远程 MCP 连接器清单（防串号锁死端点）",
+    # 2. Muse cloud-host direct install guide (Archetype A: NO HTTPS domain required)
+    muse_lines = [
+        "# Muse 云主机直装指南（无需 HTTPS 域名）",
         "",
-        "> 推荐为每个公众号单独绑定一个 `/mcp/<account_id>` 连接器，从物理路径层面杜绝跨号串台。",
+        "> Muse 自带独立云主机环境，**不需要公网 HTTPS 域名、Nginx 或 Cloudflare Tunnel**。",
+        "> 直接把本开源仓库的 GitHub 地址发给 Muse，让它在云主机内本地安装并挂载 `--stdio` 即可。",
+        "",
+        "## 直接复制给 Muse 的安装指令",
+        "",
+        "```text",
+        "请拉取 wechat-auto-ops-mcp 仓库并执行 `pip install -e .`。",
+        "安装后以 `--stdio` 模式挂载本工具（无需启动 HTTP 服务或配置 HTTPS 域名）。",
+        f"数据目录设置为 `WECHAT_OPS_HOME={paths.home_dir}`（或在云主机中使用默认 `~/.wechat-ops-mcp`）。",
+        "```",
+        "",
+        "## 已配置公众号的挂载参数",
+        "",
+    ]
+    for acct in accounts:
+        aid = acct["account_id"]
+        muse_lines.append(
+            f"- **{acct.get('name', aid)}**（`{aid}`）：`wechat-ops serve --stdio --account {aid}`"
+        )
+    muse_lines.extend(
+        [
+            "",
+            "## 图片通道与微信白名单说明",
+            "",
+            "- **图片通道**：Muse 云主机内原生生成的图片可直接传本地磁盘路径（`file://` 或绝对路径），像素 0 字节经过大模型上下文，不会触发 Base64 长度限制。",
+            "- **微信 IP 白名单（`40164`）**：若云主机出口 IP 固定，直接加入微信后台白名单即可；若不固定，按需配合 L1 Outbox、L2 静态代理（`WECHAT_PROXY_URL`）或 L3 无状态 `nginx-wx-relay.conf`。",
+        ]
+    )
+    muse_guide_path = os.path.join(clients_dir, "muse-cloud-host.md")
+    with open(muse_guide_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(muse_lines) + "\n")
+    generated.append(muse_guide_path)
+
+    # 3. Remote locked endpoints guide (for HTTPS-connected Archetype B, or optional self-hosted HTTP)
+    ep_lines = [
+        "# 远程 HTTPS MCP 连接器清单（防串号锁死端点）",
+        "",
+        "> 主要面向 **Gemini 定时任务 / ChatGPT / Claude Web** 等纯云端隔离沙盒（必须有公网 HTTPS 域名）。",
+        "> **Muse 用户注意**：Muse 自带云主机，直接按 `muse-cloud-host.md` 通过 `--stdio` 本地安装即可，**无需 HTTPS 域名**；只有主动把服务托管在独立 VPS 时才需要以下 URL。",
         "",
         "| 公众号 | `account_id` | 锁死端点 URL | 内容形态 | 推荐生图策略 |",
         "| --- | --- | --- | --- | --- |",
@@ -58,11 +96,11 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
             "",
             "## 平台配置要点",
             "",
-            "- **原型 A（Muse 等托管型个人助理）**：直接填写对应 `/mcp/<account_id>` 完成 OAuth 授权，挂载下方 `prompts/` 中对应任务指令。",
+            "- **原型 A（Muse 云主机直装）**：无需 HTTPS 域名，优先按 `clients/muse-cloud-host.md` 直接发 GitHub 仓库在云主机内跑 `--stdio --account <id>`；若自建 VPS 远程接入，再填上方 `/mcp/<account_id>`。",
             "- **原型 B（Gemini 定时任务 / ChatGPT / Claude Web 等纯云端沙盒）**：",
-            "  - Nginx 反代务必保持 `proxy_request_buffering off;`（本服务已内置完整 `Transfer-Encoding: chunked` 解码）。",
+            "  - **必须提供公网 HTTPS 域名**；Nginx 反代务必保持 `proxy_request_buffering off;`（本服务已内置完整 `Transfer-Encoding: chunked` 解码）。",
             "  - **禁止把大图转成 Base64 塞进对话参数**：请在 `config.json` 启用服务端 `generate_image`，让 AI 通过 `asset://` 短句柄传图。",
-            "- **无云服务器临时尝鲜桥接**：本地运行 `wechat-ops serve --http` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 获得临时 HTTPS 域名接入云端助理测试。",
+            "- **仅针对纯云端沙盒（Gemini/ChatGPT/Claude Web）的无 VPS 临时尝鲜**：本地运行 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 域名接入测试。",
         ]
     )
     ep_path = os.path.join(clients_dir, "remote-endpoints.md")

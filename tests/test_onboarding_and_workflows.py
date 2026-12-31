@@ -76,6 +76,27 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
         self.assertIn("asset://", gem_prompt)
         self.assertIn("generate_image", gem_prompt)
 
+        # Verify Archetype A (Muse) cloud-host guide exists and explicitly requires no HTTPS domain
+        muse_guide = open(
+            os.path.join(self.paths.workflows_dir, "clients", "muse-cloud-host.md"),
+            encoding="utf-8",
+        ).read()
+        self.assertIn("不需要公网 HTTPS 域名", muse_guide)
+        self.assertIn("--stdio --account tech-demo", muse_guide)
+
+        remote_ep = open(
+            os.path.join(self.paths.workflows_dir, "clients", "remote-endpoints.md"),
+            encoding="utf-8",
+        ).read()
+        self.assertIn("无需 HTTPS 域名", remote_ep)
+        self.assertIn("必须提供公网 HTTPS 域名", remote_ep)
+
+        muse_prompt = open(
+            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_muse.md"),
+            encoding="utf-8",
+        ).read()
+        self.assertIn("Muse 云主机", muse_prompt)
+
     def test_readonly_config_locks_mutations(self):
         self._call("upsert_account_config", {"account_id": "demo", "name": "Demo"})
         ro_disp = MCPDispatcher(paths=self.paths, readonly_config=True)

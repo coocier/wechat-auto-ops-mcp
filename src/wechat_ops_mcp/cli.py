@@ -67,7 +67,7 @@ def _cmd_setup(args, paths):
             ("L0_local_export", "L0 免 API 成品包模式（0 服务器，自动写稿/生图并导出本地成品包）"),
             ("L1_local_direct", "L1 本机直连 + Outbox 抗断连（0 服务器，家宽 IP 偶变自动暂存不丢稿）"),
             ("L2_proxy", "L2 本机 + 静态出口代理（0 运维，白名单固定不变）"),
-            ("L3_cloud_direct", "L3 固定 IP 云服务器直连（推荐 Muse / Gemini 7x24 自动运行）"),
+            ("L3_cloud_direct", "L3 固定 IP 云服务器直连（适合 Gemini 等需要公网 HTTPS 的 7x24 云端助理）"),
             ("L3_relay", "L3 本地 MCP + 云服务器无状态 relay 中转"),
         ],
         default_idx=2,
@@ -86,8 +86,11 @@ def _cmd_setup(args, paths):
     archetypes = [a.strip() for a in arch_raw.split(",") if a.strip() in VALID_HOST_ARCHETYPES]
     gcfg["host_archetypes"] = archetypes or ["muse"]
 
-    if any(a in ("muse", "gemini") for a in gcfg["host_archetypes"]) or tier == "L3_cloud_direct":
-        gcfg["base_url"] = _ask("远程 MCP 对外 HTTPS 域名（本地试用可留空）", gcfg.get("base_url", ""))
+    if "gemini" in gcfg["host_archetypes"] or tier == "L3_cloud_direct":
+        gcfg["base_url"] = _ask(
+            "远程 MCP 对外 HTTPS 域名（Gemini 等纯云端沙盒必填；仅用 Muse 云主机 --stdio 直装可留空）",
+            gcfg.get("base_url", ""),
+        )
 
     enable_ig = _ask("是否启用服务端 generate_image（推荐 Gemini 网页端/纯云端沙盒用户，彻底避免 Base64 超限）？(y/N)", "n").lower()
     if enable_ig in ("y", "yes"):
@@ -142,7 +145,7 @@ def _cmd_setup(args, paths):
         img_policy = _ask_choice(
             "配图/生图策略：",
             [
-                ("host_native", "宿主内置生图（适合 Muse 等托管助理）"),
+                ("host_native", "宿主内置生图（Muse 云主机 --stdio 直装可直传磁盘路径，远程 HTTP 优先直链）"),
                 ("server_generate", "服务端 generate_image → asset://（推荐纯云端沙盒）"),
                 ("local_file", "本地路径直读（仅限 --stdio 本地工具）"),
                 ("manual_photo", "人工实拍/自有图库"),

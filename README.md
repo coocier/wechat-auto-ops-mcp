@@ -5,7 +5,7 @@
 - **只建草稿，绝不发表，绝不删除草稿**
 - **0 账号冷启动 + 5 步交互式建档**（CLI 向导与远程 MCP 对话双入口互通）
 - **保留并提纯实战方法论**：贴图封面四条铁律 / 事实七锚 / 标题留缺口 / 6 步润色 / 四道去 AI 味 / 科学复盘与动态信源调权
-- **统一 `ImageRef` 媒体层**：打通 Muse 等托管助理、Gemini/ChatGPT 纯云端沙盒（服务端 `generate_image` → `asset://` 短句柄，彻底解决 Base64 超限）与本地 Agent（`--stdio` 本地路径直读）
+- **统一 `ImageRef` 媒体层**：打通 Muse（自带云主机，直接发仓库 `--stdio` 安装，**无需 HTTPS 域名**）、Gemini/ChatGPT 纯云端沙盒（需要 HTTPS 域名 + 服务端 `generate_image` → `asset://` 短句柄，彻底解决 Base64 超限）与本地 Agent（`--stdio` 本地路径直读）
 - **无云服务器也能跑（L0 → L3 渐进阶梯 + `Outbox` 防丢稿）**
 - **三层规则继承覆写 + Diff 学习 + 一键回滚**
 
@@ -38,9 +38,11 @@ docker compose up -d
 | **L0 `local_export`** | 没服务器、不想折腾 `AppSecret` | 跳过微信 API，自动产出本地成品包（`outbox/.../DELIVERY.md` + 图片） |
 | **L1 `local_direct`** | 没服务器、家里/办公电脑运行 | 直连微信；家宽 IP 偶发变更撞上 `40164` 时，自动提取出口 IP 并暂存 `Outbox`，加白后 `wechat-ops flush` 一键补推 |
 | **L2 `proxy`** | 没服务器、不想管 IP 变动 | 填写静态出口代理 `WECHAT_PROXY_URL` |
-| **L3 `cloud_direct` / `relay`** | 有固定 IP 云服务器 / 7×24 云端助理 | 服务端直连微信或挂 20 行无状态 `deploy/nginx-wx-relay.conf.sample` |
+| **L3 `cloud_direct` / `relay`** | 有固定 IP 云服务器 / 7×24 云端助理（如 Gemini 定时任务） | 服务端直连微信或挂 20 行无状态 `deploy/nginx-wx-relay.conf.sample` |
 
-> 没云服务器但想先试用云端助理？本地启动 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 获取临时 HTTPS 地址体验。
+> **重要区分：Muse vs Gemini 网页端/客户端**
+> - **Muse（自带云主机，无需 HTTPS 域名）**：直接把本开源仓库地址发给 Muse，让它在自己的云主机内执行 `pip install -e . && wechat-ops serve --stdio --account <account_id>` 即可直接运行，图片走云主机磁盘路径直读，**全程不需要公网 HTTPS 域名或 Cloudflare Tunnel**；仅在云主机出口 IP 触发微信 `40164` 时，按需配合 L1 Outbox、L2 静态代理或 L3 无状态 relay 解决微信白名单。
+> - **Gemini 网页端/客户端、ChatGPT、Claude Web（纯云端隔离沙盒，必须有 HTTPS 域名）**：没有云服务器又想零成本尝鲜时，才需要在本地启动 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 地址接入测试。
 
 ## 统一图片引用 `ImageRef` 与服务端生图
 
@@ -48,8 +50,8 @@ docker compose up -d
 1. `asset://<id>`：调用服务端 `generate_image` 生成后返回的短句柄（**纯云端沙盒推荐，像素 0 字节经过大模型上下文**）。首发内置两种通用适配器：
    - `openai_compat`：兼容 OpenAI Images 及各类中转/聚合端点（`/images/generations`，支持 `b64_json` 与 `url`）
    - `gemini`：Google Gemini / Imagen 官方 REST API（`imagen-*` 走 `:predict`，其余生图模型走 `:generateContent`）
-2. `https://...`：公网图片直链（Muse 等托管助理推荐）。
-3. `file://...` 或绝对路径：**仅在本地 `--stdio` 模式启用**，远程 HTTP 模式硬拦截。
+2. `https://...`：公网图片直链（适用于自带图链或远端部署场景）。
+3. `file://...` 或绝对路径：**在 `--stdio` 模式启用（含 Muse 云主机内安装与本地 Agent）**，像素不经大模型上下文；远程 HTTP 模式硬拦截。
 4. `base64`：兼容兜底；解码失败时返回定向诊断，提示云端沙盒改用 `asset://` 或 `https://`。
 
 ## 目录隔离与安全红线

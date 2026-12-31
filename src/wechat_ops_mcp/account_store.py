@@ -669,18 +669,23 @@ class AccountStore:
         else:
             run_desc = "节奏：按需触发模式"
 
-        if host_archetype == "gemini" or image_policy == "server_generate":
+        if image_policy == "manual_photo":
+            img_line = "图片通道：优先使用人工实拍/自有图库素材（通过 `https://` 或本地路径传入），无素材时写入 `append_pending`。"
+        elif host_archetype == "muse":
+            img_line = (
+                "图片通道（Muse 云主机）：若通过 `--stdio` 直接安装在 Muse 云主机内，使用宿主内置生图并直接传入云主机磁盘路径（`file://` 或绝对路径，零 Base64 膨胀）；"
+                "若经远程 HTTP 端点连接，优先传 `https://` 直链或调用 `generate_image`（`asset://`）。"
+            )
+        elif host_archetype == "gemini" or (not host_archetype and image_policy == "server_generate"):
             img_line = (
                 "图片通道（防 Base64 超限）：调用服务端 `generate_image` 获取 `asset://...` 短句柄，"
                 "再将 `asset://...` 传入推送工具；禁止把大图序列化成 Base64 塞进对话参数。"
             )
-        elif host_archetype == "local_agent" or image_policy == "local_file":
+        elif host_archetype == "local_agent" or (not host_archetype and image_policy == "local_file"):
             img_line = (
                 "图片通道（本地 `--stdio`）：直接传入本地磁盘图片绝对路径或 `file:///...`，"
                 "像素数据不经大模型上下文；如切换至远程 HTTP 端点，改用 `asset://` 或 `https://`。"
             )
-        elif image_policy == "manual_photo":
-            img_line = "图片通道：优先使用人工实拍/自有图库素材（通过 `https://` 或本地路径传入），无素材时写入 `append_pending`。"
         else:
             img_line = "图片通道：使用宿主内置生图能力生成封面，优先传 `https://` 图片直链或由宿主透传；遇长度限制立即改用 `generate_image`（`asset://`）。"
 
