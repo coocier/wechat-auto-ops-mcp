@@ -17,7 +17,7 @@ from .paths import (
 )
 from .presets import list_presets
 from .rule_manager import RuleManager
-from .wechat_client import WeChatClient
+from .wechat_client import WeChatClient, WeChatIPWhitelistError
 from .workflow_compiler import compile_workflows
 
 
@@ -67,8 +67,9 @@ def _cmd_setup(args, paths):
             ("L0_local_export", "L0 免 API 成品包模式（0 服务器，自动写稿/生图并导出本地成品包）"),
             ("L1_local_direct", "L1 本机直连 + Outbox 抗断连（0 服务器，家宽 IP 偶变自动暂存不丢稿）"),
             ("L2_proxy", "L2 本机 + 静态出口代理（0 运维，白名单固定不变）"),
-            ("L3_cloud_direct", "L3 固定 IP 云服务器直连（适合 Gemini 等需要公网 HTTPS 的 7x24 云端助理）"),
-            ("L3_relay", "L3 本地 MCP + 云服务器无状态 relay 中转"),
+            ("L3_ssh_bridge", "L3 SSH 桥接自有固定 IP 云服务器（推荐 Muse 云主机，免域名/免 Nginx/AppSecret 不进 Muse）"),
+            ("L3_cloud_direct", "L3 固定 IP 云服务器直连（适合 Gemini 定时任务等需要公网 HTTPS 的 7x24 云端沙盒）"),
+            ("L3_relay", "L3 本地 MCP + 云服务器无状态 Nginx relay 中转"),
         ],
         default_idx=2,
     )
@@ -76,6 +77,15 @@ def _cmd_setup(args, paths):
 
     if tier == "L2_proxy":
         gcfg["wechat_proxy_url"] = _ask("请输入静态代理地址（如 http://user:pass@ip:port）", gcfg.get("wechat_proxy_url", ""))
+    elif tier == "L3_ssh_bridge":
+        sb = dict(gcfg.get("ssh_bridge") or {})
+        sb["host"] = _ask("请输入自有固定 IP 云服务器地址（IP 或域名）", sb.get("host", ""))
+        sb["user"] = _ask("SSH 用户名", sb.get("user", "root"))
+        port_raw = _ask("SSH 端口", str(sb.get("port", 22)))
+        sb["port"] = int(port_raw) if port_raw.isdigit() else 22
+        sb["key_path"] = _ask("SSH 私钥路径（留空使用默认 ~/.ssh/）", sb.get("key_path", ""))
+        gcfg["ssh_bridge"] = sb
+        print("提示：请确保已在固定 IP 服务器上存放 0600 权限的 secrets/mcp_accounts.json，并将该服务器 IP 加入微信白名单。")
     elif tier == "L3_relay":
         gcfg["wechat_api_base"] = _ask("请输入中转服务地址（如 https://wx-relay.example.com）", gcfg.get("wechat_api_base", ""))
 
@@ -184,12 +194,14 @@ def _cmd_setup(args, paths):
         res = store.upsert_account_config(cfg)
         print(f"已{('创建' if res['action'] == 'created' else '更新')}账号档案：{res['path']}")
 
-        if tier != "L0_local_export":
+        if tier not in ("L0_local_export", "L3_ssh_bridge"):
             appid = _ask(f"请输入【{name}】的 WeChat AppID（留空稍后录入）", "")
             if appid:
                 secret = getpass.getpass(f"请输入【{name}】的 WeChat AppSecret（隐藏输入）: ").strip()
                 if secret:
                     sec_data["accounts"][aid] = {"appid": appid, "secret": secret}
+        elif tier == "L3_ssh_bridge":
+            print(f"已跳过本机录入：请仅在固定 IP 云服务器上为 `{aid}` 配置 AppID/AppSecret。")
 
     if sec_data["accounts"] or sec_data["image_providers"]:
         paths.save_secrets(sec_data)
@@ -357,6 +369,36 @@ def _cmd_push_article(args, paths):
     return 0
 
 
+def _cmd_remote_push(args, paths):
+    """Receiver invoked over SSH on user's fixed-IP VPS (never recurses into SSH bridge)."""
+    try:
+        req = json.load(sys.stdin)
+        action = str(req.get("action") or "").strip()
+        aid = validate_account_id(req.get("account_id", ""))
+        account_name = str(req.get("account_name") or aid)
+        meta = req.get("meta") if isinstance(req.get("meta"), dict) else {"account_id": aid, "name": account_name}
+        rargs = req.get("args") if isinstance(req.get("args"), dict) else {}
+        wx = WeChatClient(paths=paths, force_direct=True)
+        if action == "check":
+            msg = wx.check_account(aid, account_name)
+        elif action == "list_drafts":
+            msg = wx.list_drafts(aid, account_name, offset=rargs.get("offset", 0), count=rargs.get("count", 20))
+        elif action == "push_tietu":
+            msg = wx.push_tietu(aid, meta, rargs, allow_local_files=False, export_only=False)
+        elif action == "push_article":
+            msg = wx.push_article(aid, meta, rargs, allow_local_files=False, export_only=False)
+        else:
+            raise ValueError(f"未知 remote-push action: {action}")
+        print(json.dumps({"ok": True, "message": msg}, ensure_ascii=False))
+        return 0
+    except WeChatIPWhitelistError as exc:
+        print(json.dumps({"ok": False, "errcode": 40164, "detected_ip": exc.detected_ip, "error": str(exc)}, ensure_ascii=False))
+        return 1
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return 1
+
+
 def _cmd_log(args, paths):
     store = AccountStore(paths=paths)
     aid = store.resolve_account(args.account)
@@ -456,6 +498,8 @@ def main(argv=None):
     p_lg.add_argument("--text", default=None)
     p_lg.add_argument("--text-file", default=None)
 
+    sub.add_parser("remote-push", help="Internal SSH receiver running on user's fixed-IP VPS")
+
     p_rules = sub.add_parser("rules", help="Inspect, audit, or rollback per-account rules")
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
     for act in ("show", "history", "audit"):
@@ -481,6 +525,7 @@ def main(argv=None):
         "push-tietu": _cmd_push_tietu,
         "push-article": _cmd_push_article,
         "log": _cmd_log,
+        "remote-push": _cmd_remote_push,
         "rules": _cmd_rules,
     }
     code = handlers[args.command](args, paths)

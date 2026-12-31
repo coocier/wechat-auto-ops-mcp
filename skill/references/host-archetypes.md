@@ -1,13 +1,11 @@
-# 双运行拓扑与统一 ImageRef 媒体通道
+# 实测宿主矩阵与统一 ImageRef 媒体通道
 
-按**执行拓扑**而非厂商名区分：
-
-| 拓扑 | 典型宿主 | 推荐调用与图片通道 | 是否需要公网 HTTPS 域名 |
-| --- | --- | --- | --- |
-| **拓扑 1：同机直连** | **Muse 云主机直装** | 直接发 GitHub 仓库在云主机内跑 `--stdio --account <id>`，原生生图 + 磁盘路径直传 | **不需要** |
-| **拓扑 1：同机直连** | **Gemini + Computer Use（Mac/PC 本机授权）** | 本机 `--stdio` MCP 或一行确定性 CLI（`wechat-ops context / push-tietu / push-article / check / drafts / log`），直接传本机图片绝对路径 | **不需要** |
-| **拓扑 1：同机直连** | **本地 Agent / IDE**（Claude Code / Antigravity / Cursor / Codex） | `--stdio --account <id>` + `file://` 本地路径直读（0 Base64） | **不需要** |
-| **拓扑 2：纯云端隔离沙盒** | 未开 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT/Claude Web | 远程 `/mcp/<id>` + 服务端 `generate_image`（`asset://` 短句柄）；Nginx 需开 `proxy_request_buffering off` | **需要**（VPS 或临时 `cloudflared tunnel`） |
+| 场景 | 是否全自动无人值守 | 是否需 HTTPS 域名 | 推荐出口 & 图片通道 | 实测关键边界 |
+| --- | --- | --- | --- | --- |
+| **1. Muse 云主机 + `L3_ssh_bridge`** | **是（推荐主力）** | **不需要** | SSH 公钥直连自有固定 IP 服务器 `remote-push`；Muse 本地磁盘路径直传 | Muse 产物在云端 VPS 且出口 IP 动态，**SSH 中转省不了**，但免域名/免 Nginx/`AppSecret` 不进 Muse |
+| **2. Gemini 定时任务 + Google Drive / 图床 URL** | 条件支持 | **需要** | `L3_cloud_direct` + `gdrive://<FILE_ID>` / `drive.google.com` 链接 / 公网图床 `https://` | 复用 Gemini 会员免费生图额度；Drive 文件必须设为「知道链接可查看」 |
+| **3. Gemini 定时任务 + 服务端 `generate_image`** | **是** | **需要** | `L3_cloud_direct` + `asset://` 短句柄 | 工程最稳、0 Base64，但消耗独立 API 额度（OpenAI 兼容 / Google AI Studio） |
+| **4. Gemini Computer Use / 本地 Agent（Mac/PC）** | **仅半自动**（联网审批） | **不需要** | `--stdio` 或一行 CLI（`wechat-ops push-tietu --image /abs/path`） | Computer Use 联网命令必弹人工确认且依赖 Mac 在线、时间窗近似，**勿用于无人值守定时班次** |
 
 ## 无云服务器（L0–L3）
 

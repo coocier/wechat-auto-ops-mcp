@@ -48,15 +48,14 @@ docker compose up -d
 | **L0 `local_export`** | 没服务器、不想折腾 `AppSecret` | 跳过微信 API，自动产出本地成品包（`outbox/.../DELIVERY.md` + 图片） |
 | **L1 `local_direct`** | 没服务器、家里/办公电脑运行 | 直连微信；家宽 IP 偶发变更撞上 `40164` 时，自动提取出口 IP 并暂存 `Outbox`，加白后 `wechat-ops flush` 一键补推 |
 | **L2 `proxy`** | 没服务器、不想管 IP 变动 | 填写静态出口代理 `WECHAT_PROXY_URL` |
+| **L3 `ssh_bridge`** | **Muse 云主机（7×24 全自动推荐主力）** | **免域名、免 Nginx、免 Base64、`AppSecret` 不进 Muse**：Muse 将云主机磁盘图片通过 SSH 管道直传你的固定 IP 服务器执行 `wechat-ops remote-push` |
 | **L3 `cloud_direct` / `relay`** | 有固定 IP 云服务器 / 7×24 云端助理（如 Gemini 定时任务） | 服务端直连微信或挂 20 行无状态 `deploy/nginx-wx-relay.conf.sample` |
 
-> **按运行拓扑选连接方式（不按厂商名硬绑定）**
-> - **拓扑 1：同机直连（全程不需要公网 HTTPS 域名 / Cloudflare Tunnel）**
->   - **Muse 云主机直装**：直接把 GitHub 仓库发给 Muse，在云主机内执行 `pip install -e . && wechat-ops serve --stdio --account <account_id>`。
->   - **Gemini + Computer Use（Mac/PC 本机授权）**：装在自己电脑上，直接授权 Gemini 调用 `wechat-ops serve --stdio` 或一行确定性 CLI（`wechat-ops push-tietu --image /abs/path/cover.png`），图片像素不经过大模型上下文。
->   - **本地 Agent / IDE**：Claude Code、Antigravity、Cursor、Codex、OpenCode 等直接挂载 `--stdio --account <account_id>`。
-> - **拓扑 2：纯云端隔离沙盒（必须有公网 HTTPS 域名）**
->   - 仅当使用 **未开 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT、Claude Web**，或需要电脑关机 7×24 云端无人值守时，才需要 HTTPS 域名（独立 VPS 或无 VPS 临时尝鲜用的 `cloudflared tunnel`）+ 服务端 `generate_image`（`asset://`）。
+> **实测验证后的 4 种使用组合选型（按真实边界诚实标注）**
+> 1. **Muse 云主机 + `L3_ssh_bridge`（当前 7×24 全自动最稳主力）**：Muse 本身是云端 VPS（产物在 Muse 云主机磁盘，不在 Mac），装在 Muse 内无需 HTTPS 域名；但因 Muse 出口 IP 动态不固定，需将 Muse 公钥加入你的固定 IP 云服务器，由 SSH 通道加密推送到 `wechat-ops remote-push` 完成微信直推。
+> 2. **Gemini 定时任务 + Google Drive / 公网图床 URL（复用 Gemini 会员额度）**：需要公网 HTTPS 域名；本服务原生支持把 `drive.google.com` 分享链接或 `gdrive://<FILE_ID>` 自动转为直链下载，无需额外生图 API 费用（若文件未公开查看会自动报错提示）。
+> 3. **Gemini 定时任务 + 服务端 `generate_image`（`asset://`）**：工程最稳定、真正 7×24 无人值守，但会消耗独立的 OpenAI / Google AI Studio API 额度。
+> 4. **Gemini + Computer Use / 本地 Agent（Mac/PC）**：无需 HTTPS 域名、直传本机图片路径；但**经实测，Gemini Computer Use 在执行联网推送时会强制弹出人工安全审批，且依赖 Mac 常亮在线、定时窗口近似，因此仅适合「人在线时的半自动单次推送」，不适合无人值守定时班次**。
 
 ## 统一图片引用 `ImageRef` 与服务端生图
 
@@ -64,7 +63,7 @@ docker compose up -d
 1. `asset://<id>`：调用服务端 `generate_image` 生成后返回的短句柄（**纯云端沙盒推荐，像素 0 字节经过大模型上下文**）。首发内置两种通用适配器：
    - `openai_compat`：兼容 OpenAI Images 及各类中转/聚合端点（`/images/generations`，支持 `b64_json` 与 `url`）
    - `gemini`：Google Gemini / Imagen 官方 REST API（`imagen-*` 走 `:predict`，其余生图模型走 `:generateContent`）
-2. `https://...`：公网图片直链（适用于自带图链或远端部署场景）。
+2. `https://...` / `gdrive://<FILE_ID>`：公网图床直链或 **Google Drive 分享链接**（自动转 `uc?export=download` 直链并检测是否开启公开查看；适合复用 Gemini 会员额度）。
 3. `file://...` 或绝对路径：**在 `--stdio` 模式启用（含 Muse 云主机内安装与本地 Agent）**，像素不经大模型上下文；远程 HTTP 模式硬拦截。
 4. `base64`：兼容兜底；解码失败时返回定向诊断，提示云端沙盒改用 `asset://` 或 `https://`。
 

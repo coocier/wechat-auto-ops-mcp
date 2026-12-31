@@ -136,6 +136,69 @@ class TestOutboxAndTiers(unittest.TestCase):
         msg = wx.push_tietu("demo", meta, {"title": "Relay 测试", "content": SAMPLE_CONTENT, "image_base64": MINI_PNG_B64})
         self.assertIn("media_id=draft_ok_1", msg)
 
+    def test_l3_ssh_bridge_remote_push_no_secret_on_caller(self):
+        import subprocess
+        import sys
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src_dir = os.path.join(root_dir, "src")
+
+        # VPS side holds the 0600 WeChat credentials and reaches mock WeChat directly
+        vps_home = tempfile.mkdtemp(prefix="wxops_vps_")
+        try:
+            vps_paths = WorkspacePaths(home_dir=vps_home)
+            vps_paths.save_global_config(
+                {"infra_tier": "L3_cloud_direct", "wechat_api_base": f"http://127.0.0.1:{self.port}"}
+            )
+            vps_paths.save_secrets(
+                {"accounts": {"demo": {"appid": "wx1", "secret": "sec1"}}, "image_providers": {}}
+            )
+
+            # Muse caller side holds NO WeChat AppSecret at all!
+            self.paths.save_global_config(
+                {
+                    "infra_tier": "L3_ssh_bridge",
+                    "ssh_bridge": {"host": "vps.example.com", "user": "ops", "port": 2222},
+                }
+            )
+            if os.path.isfile(self.paths.secrets_file):
+                os.remove(self.paths.secrets_file)
+
+            captured_cmd = []
+
+            def fake_ssh_runner(cmd, stdin_text):
+                captured_cmd.extend(cmd)
+                env = dict(os.environ)
+                env["PYTHONPATH"] = src_dir
+                proc = subprocess.run(
+                    [sys.executable, "-m", "wechat_ops_mcp", "--home", vps_home, "remote-push"],
+                    input=stdin_text,
+                    text=True,
+                    capture_output=True,
+                    env=env,
+                )
+                return proc.stdout
+
+            local_png = os.path.join(self.tmp, "muse_cover.png")
+            with open(local_png, "wb") as f:
+                f.write(base64.b64decode(MINI_PNG_B64))
+
+            wx = WeChatClient(paths=self.paths, ssh_runner=fake_ssh_runner)
+            self.assertTrue(wx.has_credentials("demo"))
+            meta = self.store.get_account_meta("demo")
+            msg = wx.push_tietu(
+                "demo",
+                meta,
+                {"title": "Muse SSH 桥接测试", "content": SAMPLE_CONTENT, "image_base64": local_png},
+                allow_local_files=True,
+            )
+            self.assertIn("media_id=draft_ok_1", msg)
+            self.assertIn("ops@vps.example.com", captured_cmd)
+            self.assertIn("2222", captured_cmd)
+            self.assertFalse(os.path.isfile(self.paths.secrets_file))
+        finally:
+            shutil.rmtree(vps_home, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

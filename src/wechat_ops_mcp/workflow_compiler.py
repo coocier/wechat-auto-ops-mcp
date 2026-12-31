@@ -64,10 +64,14 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
     muse_lines.extend(
         [
             "",
-            "## 图片通道与微信白名单说明",
+            "## 图片通道与微信固定 IP 中转（重要）",
             "",
-            "- **图片通道**：Muse 云主机内原生生成的图片可直接传本地磁盘路径（`file://` 或绝对路径），像素 0 字节经过大模型上下文，不会触发 Base64 长度限制。",
-            "- **微信 IP 白名单（`40164`）**：若云主机出口 IP 固定，直接加入微信后台白名单即可；若不固定，按需配合 L1 Outbox、L2 静态代理（`WECHAT_PROXY_URL`）或 L3 无状态 `nginx-wx-relay.conf`。",
+            "- **工作模式真相**：Muse 本身是一台托管云端 VPS，生成的所有文案和图片都存在 Muse 云主机磁盘上（不在你的 Mac 本地）。装在 Muse 云主机内部确实**不需要公网 HTTPS 域名**，但 **Muse 云主机的出口 IP 是动态不固定的**，无法直接通过微信 `40164` IP 白名单。",
+            "- **首选方案：`L3_ssh_bridge`（SSH 直连你自己的固定 IP 云服务器，免域名/免 Nginx/AppSecret 不进 Muse）**：",
+            "  1. 在你自己的固定 IP 云服务器安装本包，只在服务器配置 `0600` 权限的 `secrets/mcp_accounts.json`，并将该服务器固定 IP 加入微信公众平台白名单；",
+            "  2. 把 Muse 云主机的 SSH 公钥加入你固定 IP 云服务器的 `~/.ssh/authorized_keys`；",
+            "  3. 在 Muse 云主机配置 `infra_tier: \"L3_ssh_bridge\"` 与 `ssh_bridge.{host,user,port,key_path}`，Muse 会通过 SSH 加密管道把本地图片二进制流与草稿载荷发给固定 IP 服务器执行 `wechat-ops remote-push`，原路拿回 `media_id`。",
+            "- **无自有 VPS 的退路**：如果手头没有固定 IP 云服务器，可改用 `L2_proxy`（廉价静态出口代理）或 `L0_local_export`（导出成品包）。",
         ]
     )
     muse_guide_path = os.path.join(clients_dir, "muse-cloud-host.md")
@@ -80,6 +84,7 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
         "# Gemini Computer Use / 本机终端确定性 CLI 功能地图（无需 HTTPS 域名）",
         "",
         "> 适用场景：在你的 Mac/PC 上安装 `wechat-auto-ops-mcp` 后，授权 **Gemini Computer Use**（或任意本机终端 Agent）直接执行命令。",
+        "> **实测边界提醒**：Gemini + Computer Use 目前仅适合**人在线时的半自动单次推送**，**不建议用于无人值守定时全自动班次**（原因：① 联网操作必触发人工安全审批弹窗；② 强依赖电脑不休眠在线；③ 定时触发为近似时间窗且缺乏工程级重试）。无人值守 7×24 推荐走 **Muse 云主机 + `L3_ssh_bridge`**。",
         "> **核心优势**：不需要公网 HTTPS 域名、不需要 Nginx、不需要 Cloudflare Tunnel；图片直接传本机磁盘路径，**0 字节 Base64 经过大模型上下文**。",
         "",
         "## 通用命令速查（逐号绑定）",
@@ -149,7 +154,10 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
             "- **拓扑 1（无需 HTTPS 域名）**：Muse 云主机直装看 `clients/muse-cloud-host.md`；Gemini Computer Use 本机授权看 `clients/computer-use-cli.md`；本地 IDE/Agent 看 `clients/claude-cursor-mcp.json`。",
             "- **拓扑 2（纯云端隔离沙盒：未开 Computer Use 的 Gemini 定时任务 / ChatGPT / Claude Web）**：",
             "  - **必须提供公网 HTTPS 域名**；Nginx 反代务必保持 `proxy_request_buffering off;`（本服务已内置完整 `Transfer-Encoding: chunked` 解码）。",
-            "  - **禁止把大图转成 Base64 塞进对话参数**：请在 `config.json` 启用服务端 `generate_image`，让 AI 通过 `asset://` 短句柄传图。",
+            "  - **禁止把大图转成 Base64 塞进对话参数**；生图与传图提供 3 条已验证方案：",
+            "    1. **公网图床 URL（复用 Gemini 会员额度）**：生图后上传公网图床，传 `https://...` 给服务端下载。",
+            "    2. **Google Drive 生态中转（复用 Gemini 会员额度）**：图片存入 Google Drive 并开启「知道链接的任何人可查看」，直接传分享链接或 `gdrive://<FILE_ID>`，本服务原生自动转直链下载（若返回登录网页会自动报错提醒）。",
+            "    3. **服务端 `generate_image` → `asset://`（工程最稳，消耗独立 API 额度）**：由自有固定 IP 服务器直接调 OpenAI Images 兼容接口或 Google AI Studio / Imagen API。",
             "- **仅针对拓扑 2 的无 VPS 临时尝鲜**：本地运行 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 域名接入测试。",
         ]
     )

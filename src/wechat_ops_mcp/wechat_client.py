@@ -3,6 +3,8 @@ import base64
 import json
 import os
 import re
+import shlex
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -20,6 +22,23 @@ MAX_INLINE_BYTES = 1 * 1024 * 1024
 MAX_TIETU_IMAGE_BYTES = 10 * 1024 * 1024
 
 IP_40164_RE = re.compile(r"invalid\s+ip\s+([0-9a-fA-F.:]+)", re.IGNORECASE)
+GDRIVE_PATTERNS = (
+    re.compile(r"^gdrive://([a-zA-Z0-9_-]{10,})$"),
+    re.compile(r"^https?://drive\.google\.com/file/d/([a-zA-Z0-9_-]{10,})"),
+    re.compile(r"^https?://drive\.google\.com/open\?[^#]*\bid=([a-zA-Z0-9_-]{10,})"),
+    re.compile(r"^https?://drive\.google\.com/uc\?[^#]*\bid=([a-zA-Z0-9_-]{10,})"),
+)
+
+
+def normalize_gdrive_url(value):
+    """Return (download_url, is_gdrive). Converts share links and gdrive://<id>."""
+    val = (value or "").strip()
+    for pat in GDRIVE_PATTERNS:
+        m = pat.match(val)
+        if m:
+            fid = m.group(1)
+            return f"https://drive.google.com/uc?export=download&id={fid}", True
+    return val, False
 
 
 def extract_40164_ip(text):
@@ -47,8 +66,16 @@ def resolve_image_ref(value, label, max_bytes, asset_store=None, allow_local_fil
             raise ValueError(f"{label} 传入了 asset:// 句柄，但服务端未挂载 AssetStore")
         return asset_store.get(val, max_bytes=max_bytes)
 
-    if val.startswith(("http://", "https://")):
-        raw = _download_img(val, label, max_bytes)
+    norm_url, is_gdrive = normalize_gdrive_url(val)
+    if is_gdrive or norm_url.startswith(("http://", "https://")):
+        raw = _download_img(norm_url, label, max_bytes)
+        if is_gdrive:
+            head = raw.lstrip()[:24].lower()
+            if head.startswith((b"<!doctype", b"<html", b"<")):
+                raise ValueError(
+                    f"{label} Google Drive 返回了网页而非图片数据："
+                    "请确认该文件已开启「知道链接的任何人可查看」，或直接提供可公开下载的图床直链。"
+                )
     elif val.startswith("file://") or (os.path.isabs(val) and os.path.exists(val)):
         if not allow_local_files:
             raise ValueError(
@@ -104,18 +131,66 @@ class WeChatClient:
         asset_store=None,
         outbox_store=None,
         timeout=60,
+        ssh_runner=None,
+        force_direct=False,
     ):
         self.paths = paths or WorkspacePaths()
         self.asset_store = asset_store or AssetStore(self.paths.tmp_assets_dir)
         self.outbox_store = outbox_store or OutboxStore(self.paths.outbox_dir)
         self.timeout = timeout
+        self.ssh_runner = ssh_runner
+        self.force_direct = bool(force_direct)
         self._lock = threading.Lock()
         self._token_cache = {}  # account_id -> (token, expires_at)
 
     def _infra_tier(self):
+        if self.force_direct:
+            return "L3_cloud_direct"
         return os.environ.get("WECHAT_INFRA_TIER") or self.paths.load_global_config().get(
             "infra_tier", "L1_local_direct"
         )
+
+    def _ssh_bridge_call(self, req_payload):
+        sb = self.paths.load_global_config().get("ssh_bridge") or {}
+        host = str(sb.get("host") or os.environ.get("WECHAT_SSH_HOST") or "").strip()
+        if not host:
+            raise RuntimeError("L3_ssh_bridge 尚未配置 ssh_bridge.host（自有固定 IP 云服务器地址）")
+        user = str(sb.get("user") or os.environ.get("WECHAT_SSH_USER") or "").strip()
+        port = int(sb.get("port") or os.environ.get("WECHAT_SSH_PORT") or 22)
+        key_path = os.path.expanduser(str(sb.get("key_path") or os.environ.get("WECHAT_SSH_KEY") or "").strip())
+        remote_cmd = str(sb.get("remote_cmd") or "wechat-ops remote-push").strip()
+        remote_home = str(sb.get("remote_home") or "").strip()
+        if remote_home:
+            remote_cmd = f"WECHAT_OPS_HOME={shlex.quote(remote_home)} {remote_cmd}"
+
+        target = f"{user}@{host}" if user else host
+        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-p", str(port)]
+        if key_path:
+            cmd.extend(["-i", key_path])
+        cmd.extend([target, remote_cmd])
+
+        stdin_text = json.dumps(req_payload, ensure_ascii=False)
+        if self.ssh_runner is not None:
+            out_text = self.ssh_runner(cmd, stdin_text)
+        else:
+            proc = subprocess.run(cmd, input=stdin_text, text=True, capture_output=True, timeout=self.timeout + 30)
+            if proc.returncode != 0:
+                raise RuntimeError(f"SSH 桥接执行失败（exit={proc.returncode}）：{(proc.stderr or proc.stdout).strip()}")
+            out_text = proc.stdout
+
+        raw_out = (out_text or "").strip()
+        if not raw_out:
+            raise RuntimeError("SSH 桥接远端无返回输出")
+        try:
+            resp = json.loads(raw_out.splitlines()[-1])
+        except Exception:
+            raise RuntimeError(f"SSH 桥接返回非 JSON 内容：{raw_out[:200]}")
+        if not resp.get("ok"):
+            err_msg = str(resp.get("error") or "远端执行失败")
+            if resp.get("errcode") == 40164 or "40164" in err_msg:
+                raise WeChatIPWhitelistError(err_msg, detected_ip=resp.get("detected_ip") or extract_40164_ip(err_msg))
+            raise RuntimeError(err_msg)
+        return resp.get("message", "")
 
     def _normalize_creds(self, raw):
         if not isinstance(raw, dict):
@@ -150,6 +225,9 @@ class WeChatClient:
         return self._normalize_creds(accounts_map[account_id])
 
     def has_credentials(self, account_id):
+        if self._infra_tier() == "L3_ssh_bridge":
+            sb = self.paths.load_global_config().get("ssh_bridge") or {}
+            return bool(str(sb.get("host") or os.environ.get("WECHAT_SSH_HOST") or "").strip())
         try:
             self.load_account_credentials(account_id)
             return True
@@ -271,6 +349,10 @@ class WeChatClient:
         return url
 
     def check_account(self, account_id, account_name):
+        if self._infra_tier() == "L3_ssh_bridge":
+            return self._ssh_bridge_call(
+                {"action": "check", "account_id": account_id, "account_name": account_name}
+            )
         creds = self.load_account_credentials(account_id)
         data = self._call_with_token(account_id, creds, "/cgi-bin/draft/count")
         if "errcode" in data and data.get("errcode") not in (0, None):
@@ -281,6 +363,15 @@ class WeChatClient:
     def list_drafts(self, account_id, account_name, offset=0, count=20):
         off = max(int(offset or 0), 0)
         cnt = min(max(int(count or 20), 1), 20)
+        if self._infra_tier() == "L3_ssh_bridge":
+            return self._ssh_bridge_call(
+                {
+                    "action": "list_drafts",
+                    "account_id": account_id,
+                    "account_name": account_name,
+                    "args": {"offset": off, "count": cnt},
+                }
+            )
         creds = self.load_account_credentials(account_id)
         data = self._call_with_token(
             account_id,
@@ -424,6 +515,30 @@ class WeChatClient:
                 f"标题《{title}》 job_id={rec['job_id']} 目录={rec['bundle_dir']}（含 DELIVERY.md 与图片）。"
             )
 
+        if self._infra_tier() == "L3_ssh_bridge":
+            encoded_imgs = [base64.b64encode(raw).decode("ascii") for raw, _e, _m in decoded]
+            try:
+                return self._ssh_bridge_call(
+                    {
+                        "action": "push_tietu",
+                        "account_id": account_id,
+                        "account_name": account_name,
+                        "meta": meta,
+                        "args": {
+                            "title": title,
+                            "content": content,
+                            "author": author,
+                            "images": encoded_imgs,
+                        },
+                    }
+                )
+            except WeChatIPWhitelistError as exc:
+                rec = self.outbox_store.save_job(
+                    account_id, account_name, "tietu", "pending_ip", payload, decoded,
+                    detected_ip=exc.detected_ip, error_detail=str(exc),
+                )
+                return self._format_40164_msg(rec)
+
         try:
             media_id = self._send_tietu_direct(account_id, account_name, payload, decoded)
         except WeChatIPWhitelistError as exc:
@@ -517,6 +632,34 @@ class WeChatClient:
                 f"已导出本地成品包（L0 免 API 模式）：账号【{account_name}】（{account_id}） "
                 f"标题《{title}》 job_id={rec['job_id']} 目录={rec['bundle_dir']}（含 DELIVERY.md 与图片）。"
             )
+
+        if self._infra_tier() == "L3_ssh_bridge":
+            encoded_cover = base64.b64encode(cover[0]).decode("ascii")
+            encoded_imgs = [base64.b64encode(raw).decode("ascii") for raw, _e, _m in decoded]
+            try:
+                return self._ssh_bridge_call(
+                    {
+                        "action": "push_article",
+                        "account_id": account_id,
+                        "account_name": account_name,
+                        "meta": meta,
+                        "args": {
+                            "title": title,
+                            "author": author,
+                            "digest": digest,
+                            "content_html": content,
+                            "content_source_url": source_url,
+                            "cover_base64": encoded_cover,
+                            "images": encoded_imgs,
+                        },
+                    }
+                )
+            except WeChatIPWhitelistError as exc:
+                rec = self.outbox_store.save_job(
+                    account_id, account_name, "article", "pending_ip", payload, decoded,
+                    cover=cover, detected_ip=exc.detected_ip, error_detail=str(exc),
+                )
+                return self._format_40164_msg(rec)
 
         try:
             media_id = self._send_article_direct(account_id, payload, cover, decoded)

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from wechat_ops_mcp.image_gen import AssetStore, ImageGenerator
 from wechat_ops_mcp.paths import WorkspacePaths
-from wechat_ops_mcp.wechat_client import resolve_image_ref
+from wechat_ops_mcp.wechat_client import normalize_gdrive_url, resolve_image_ref
 
 MINI_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
@@ -143,6 +143,40 @@ class TestMediaAndImageGen(unittest.TestCase):
 
         raw, _, _ = self.asset_store.get(r4["asset_ref"])
         self.assertEqual(raw, MINI_PNG)
+
+    def test_gdrive_url_normalization_and_html_guard(self):
+        fid = "1AbCdEfGhIjKlMnOpQrStUvWx"
+        for src in (
+            f"gdrive://{fid}",
+            f"https://drive.google.com/file/d/{fid}/view?usp=sharing",
+            f"https://drive.google.com/open?id={fid}",
+            f"https://drive.google.com/uc?export=download&id={fid}",
+        ):
+            url, is_gd = normalize_gdrive_url(src)
+            self.assertTrue(is_gd)
+            self.assertEqual(url, f"https://drive.google.com/uc?export=download&id={fid}")
+
+        plain_url, is_gd2 = normalize_gdrive_url("https://cdn.example.com/pic.png")
+        self.assertFalse(is_gd2)
+        self.assertEqual(plain_url, "https://cdn.example.com/pic.png")
+
+        # Simulate Google Drive returning an HTML login page instead of image bytes
+        import unittest.mock as mock
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def read(self, n=-1):
+                return b"<!DOCTYPE html><html><body>Sign in</body></html>"
+
+        with mock.patch("urllib.request.urlopen", return_value=_FakeResp()):
+            with self.assertRaises(ValueError) as ctx:
+                resolve_image_ref(f"gdrive://{fid}", "封面图", 1024 * 1024)
+            self.assertIn("知道链接的任何人可查看", str(ctx.exception))
 
 
 if __name__ == "__main__":

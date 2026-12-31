@@ -68,6 +68,12 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
             add("secrets_perm", "PASS", f"凭证文件权限安全（{oct(mode)}）：{paths.secrets_file}")
     elif tier == "L0_local_export":
         add("secrets_perm", "PASS", "L0 免 API 模式无需微信凭证文件")
+    elif tier == "L3_ssh_bridge":
+        sb_host = str((gcfg.get("ssh_bridge") or {}).get("host") or "").strip()
+        if sb_host:
+            add("secrets_perm", "PASS", f"L3_ssh_bridge 模式：微信 AppSecret 仅存放在固定 IP 服务器 `{sb_host}`，本机/Muse 无需存放密钥")
+        else:
+            add("secrets_perm", "WARN", "L3_ssh_bridge 模式尚未配置 ssh_bridge.host")
     else:
         add("secrets_perm", "WARN", f"尚未创建凭证文件：{paths.secrets_file}（L1-L3 模式需通过 `wechat-ops setup` 或 `/setup/secrets` 录入）")
 
@@ -76,6 +82,9 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
         add("egress_ip", "SKIP", "offline 模式已跳过公网出口 IP 探测")
     elif tier == "L0_local_export":
         add("egress_ip", "PASS", "L0 免 API 模式无需白名单 IP")
+    elif tier == "L3_ssh_bridge":
+        sb_host = str((gcfg.get("ssh_bridge") or {}).get("host") or "").strip()
+        add("egress_ip", "PASS", f"L3_ssh_bridge 模式：微信请求出口 IP 来自自有固定 IP 服务器 `{sb_host or '未填'}`")
     else:
         ip = _probe_egress_ip()
         if ip:

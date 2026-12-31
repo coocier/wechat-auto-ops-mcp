@@ -82,6 +82,7 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
             encoding="utf-8",
         ).read()
         self.assertIn("无需 HTTPS 域名", cu_guide)
+        self.assertIn("半自动单次推送", cu_guide)
         self.assertIn("wechat-ops push-tietu tech-demo", cu_guide)
         cu_prompt = open(
             os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_computer_use.md"),
@@ -96,7 +97,8 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
             encoding="utf-8",
         ).read()
         self.assertIn("不需要公网 HTTPS 域名", muse_guide)
-        self.assertIn("--stdio --account tech-demo", muse_guide)
+        self.assertIn("L3_ssh_bridge", muse_guide)
+        self.assertIn("出口 IP 是动态不固定的", muse_guide)
 
         remote_ep = open(
             os.path.join(self.paths.workflows_dir, "clients", "remote-endpoints.md"),
@@ -104,6 +106,7 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
         ).read()
         self.assertIn("拓扑 1 用户注意", remote_ep)
         self.assertIn("必须提供公网 HTTPS 域名", remote_ep)
+        self.assertIn("gdrive://", remote_ep)
 
         muse_prompt = open(
             os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_muse.md"),

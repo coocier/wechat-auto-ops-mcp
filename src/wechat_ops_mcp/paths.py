@@ -14,6 +14,7 @@ VALID_INFRA_TIERS = (
     "L0_local_export",
     "L1_local_direct",
     "L2_proxy",
+    "L3_ssh_bridge",
     "L3_cloud_direct",
     "L3_relay",
 )
@@ -87,6 +88,14 @@ class WorkspacePaths:
             "base_url": "",
             "wechat_api_base": "https://api.weixin.qq.com",
             "wechat_proxy_url": "",
+            "ssh_bridge": {
+                "host": "",
+                "user": "",
+                "port": 22,
+                "key_path": "",
+                "remote_cmd": "wechat-ops remote-push",
+                "remote_home": "",
+            },
             "image_gen": {
                 "enabled": False,
                 "default_provider": "",
@@ -103,6 +112,12 @@ class WorkspacePaths:
             return defaults
         merged = dict(defaults)
         merged.update(data)
+        if not isinstance(merged.get("ssh_bridge"), dict):
+            merged["ssh_bridge"] = defaults["ssh_bridge"]
+        else:
+            sb = dict(defaults["ssh_bridge"])
+            sb.update(merged["ssh_bridge"])
+            merged["ssh_bridge"] = sb
         if not isinstance(merged.get("image_gen"), dict):
             merged["image_gen"] = defaults["image_gen"]
         else:
