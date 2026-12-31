@@ -75,12 +75,62 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
         f.write("\n".join(muse_lines) + "\n")
     generated.append(muse_guide_path)
 
-    # 3. Remote locked endpoints guide (for HTTPS-connected Archetype B, or optional self-hosted HTTP)
+    # 2b. Gemini Computer Use / Local Shell deterministic CLI Feature Map (NO HTTPS domain required)
+    cu_lines = [
+        "# Gemini Computer Use / 本机终端确定性 CLI 功能地图（无需 HTTPS 域名）",
+        "",
+        "> 适用场景：在你的 Mac/PC 上安装 `wechat-auto-ops-mcp` 后，授权 **Gemini Computer Use**（或任意本机终端 Agent）直接执行命令。",
+        "> **核心优势**：不需要公网 HTTPS 域名、不需要 Nginx、不需要 Cloudflare Tunnel；图片直接传本机磁盘路径，**0 字节 Base64 经过大模型上下文**。",
+        "",
+        "## 通用命令速查（逐号绑定）",
+        "",
+    ]
+    for acct in accounts:
+        aid = acct["account_id"]
+        cu_lines.extend(
+            [
+                f"### {acct.get('name', aid)}（`{aid}`）",
+                "",
+                "```bash",
+                f"# 1. 一次拉齐执行指令 + 生效规则 + 最近防重复日志",
+                f"wechat-ops context {aid} --archetype computer_use",
+                "",
+                f"# 2. 只读检查微信接口 / 盘点草稿箱",
+                f"wechat-ops check {aid}",
+                f"wechat-ops drafts {aid}",
+                "",
+                f"# 3. 推贴图草稿（直接传本机图片绝对路径，零 Base64）",
+                f"wechat-ops push-tietu {aid} --title \"标题\" --content-file /path/to/content.txt --image /path/to/cover.png",
+                "",
+                f"# 4. 推长图文草稿（内嵌图用 {{{{img1}}}}..{{{{imgN}}}}）",
+                f"wechat-ops push-article {aid} --title \"标题\" --html-file /path/to/article.html --cover /path/to/cover.jpg",
+                "",
+                f"# 5. 追加日志 / IP 变动加白后一键补推 Outbox",
+                f"wechat-ops log {aid} daily --text \"已推标题 | media_id=...\"",
+                f"wechat-ops flush --account {aid}",
+                "```",
+                "",
+            ]
+        )
+    cu_lines.extend(
+        [
+            "## 补充说明",
+            "",
+            "- 如使用 MCP `--stdio` 模式同样无需 HTTPS 域名，挂载参数见 `clients/claude-cursor-mcp.json`。",
+            "- 若本机宽带出口 IP 变动触发 `40164`，稿件与图片会自动暂存 `outbox/`，加白后跑 `wechat-ops flush` 补推即可。",
+        ]
+    )
+    cu_path = os.path.join(clients_dir, "computer-use-cli.md")
+    with open(cu_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(cu_lines) + "\n")
+    generated.append(cu_path)
+
+    # 3. Remote locked endpoints guide (for Topology 2: pure cloud sandboxes requiring HTTPS)
     ep_lines = [
         "# 远程 HTTPS MCP 连接器清单（防串号锁死端点）",
         "",
-        "> 主要面向 **Gemini 定时任务 / ChatGPT / Claude Web** 等纯云端隔离沙盒（必须有公网 HTTPS 域名）。",
-        "> **Muse 用户注意**：Muse 自带云主机，直接按 `muse-cloud-host.md` 通过 `--stdio` 本地安装即可，**无需 HTTPS 域名**；只有主动把服务托管在独立 VPS 时才需要以下 URL。",
+        "> 仅面向 **拓扑 2：纯云端隔离沙盒**（未开启 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT / Claude Web 等，必须有公网 HTTPS 域名）。",
+        "> **拓扑 1 用户注意**：**Muse（自带云主机）**、**Gemini + Computer Use（Mac/PC 本机授权）** 与 **本地 Agent/IDE** 均**不需要公网 HTTPS 域名**，请优先分别查看 `muse-cloud-host.md`、`computer-use-cli.md` 与 `claude-cursor-mcp.json`。",
         "",
         "| 公众号 | `account_id` | 锁死端点 URL | 内容形态 | 推荐生图策略 |",
         "| --- | --- | --- | --- | --- |",
@@ -96,11 +146,11 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
             "",
             "## 平台配置要点",
             "",
-            "- **原型 A（Muse 云主机直装）**：无需 HTTPS 域名，优先按 `clients/muse-cloud-host.md` 直接发 GitHub 仓库在云主机内跑 `--stdio --account <id>`；若自建 VPS 远程接入，再填上方 `/mcp/<account_id>`。",
-            "- **原型 B（Gemini 定时任务 / ChatGPT / Claude Web 等纯云端沙盒）**：",
+            "- **拓扑 1（无需 HTTPS 域名）**：Muse 云主机直装看 `clients/muse-cloud-host.md`；Gemini Computer Use 本机授权看 `clients/computer-use-cli.md`；本地 IDE/Agent 看 `clients/claude-cursor-mcp.json`。",
+            "- **拓扑 2（纯云端隔离沙盒：未开 Computer Use 的 Gemini 定时任务 / ChatGPT / Claude Web）**：",
             "  - **必须提供公网 HTTPS 域名**；Nginx 反代务必保持 `proxy_request_buffering off;`（本服务已内置完整 `Transfer-Encoding: chunked` 解码）。",
             "  - **禁止把大图转成 Base64 塞进对话参数**：请在 `config.json` 启用服务端 `generate_image`，让 AI 通过 `asset://` 短句柄传图。",
-            "- **仅针对纯云端沙盒（Gemini/ChatGPT/Claude Web）的无 VPS 临时尝鲜**：本地运行 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 域名接入测试。",
+            "- **仅针对拓扑 2 的无 VPS 临时尝鲜**：本地运行 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，可用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 域名接入测试。",
         ]
     )
     ep_path = os.path.join(clients_dir, "remote-endpoints.md")

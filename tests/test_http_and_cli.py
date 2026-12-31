@@ -153,6 +153,72 @@ class TestHttpAndCli(unittest.TestCase):
         self.assertIn("[PASS] workflows", r4.stdout)
         self.assertIn("[PASS] rules:cli-demo", r4.stdout)
 
+    def test_cli_computer_use_local_disk_push_and_log(self):
+        import base64
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = SRC_DIR
+        cu_home = os.path.join(self.tmp, "cu_home")
+        env["WECHAT_OPS_HOME"] = cu_home
+
+        # Seed account
+        r_add = subprocess.run(
+            [
+                sys.executable, "-m", "wechat_ops_mcp", "add-account", "cu-demo",
+                "--name", "CU 示例号", "--preset", "tech-indie", "--modes", "tietu,article",
+                "--image-policy", "local_file",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_add.returncode, 0, r_add.stderr + r_add.stdout)
+
+        # 1. context command
+        r_ctx = subprocess.run(
+            [sys.executable, "-m", "wechat_ops_mcp", "context", "cu-demo", "--archetype", "computer_use"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_ctx.returncode, 0, r_ctx.stderr + r_ctx.stdout)
+        self.assertIn("Gemini Computer Use", r_ctx.stdout)
+        self.assertIn("wechat-ops push-tietu", r_ctx.stdout)
+
+        # 2. push-tietu using local PNG file path (--export-only, 0 HTTPS, 0 Base64)
+        local_png = os.path.join(self.tmp, "cover.png")
+        with open(local_png, "wb") as f:
+            f.write(
+                base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+                )
+            )
+        body_file = os.path.join(self.tmp, "body.txt")
+        with open(body_file, "w", encoding="utf-8") as f:
+            f.write("第一段测试内容，验证本机磁盘图片路径直接推送。\n\n第二段补充细节说明，全程零 Base64 膨胀。\n\n第三段提问：你平时怎么用？ #测试")
+
+        r_push = subprocess.run(
+            [
+                sys.executable, "-m", "wechat_ops_mcp", "push-tietu", "cu-demo",
+                "--title", "本机直传测试", "--content-file", body_file, "--image", local_png, "--export-only",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_push.returncode, 0, r_push.stderr + r_push.stdout)
+        self.assertIn("已导出本地成品包", r_push.stdout)
+
+        # 3. log append command
+        r_log = subprocess.run(
+            [sys.executable, "-m", "wechat_ops_mcp", "log", "cu-demo", "daily", "--text", "CU 测试留痕"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_log.returncode, 0, r_log.stderr + r_log.stdout)
+        self.assertIn("已追加到 [cu-demo] logs/daily_log.md", r_log.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

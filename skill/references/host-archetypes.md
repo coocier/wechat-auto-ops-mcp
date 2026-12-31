@@ -1,10 +1,13 @@
-# 三类宿主原型与统一 ImageRef 媒体通道
+# 双运行拓扑与统一 ImageRef 媒体通道
 
-| 原型 | 典型宿主 | 推荐图片通道 | 是否需要公网 HTTPS 域名 & 说明 |
+按**执行拓扑**而非厂商名区分：
+
+| 拓扑 | 典型宿主 | 推荐调用与图片通道 | 是否需要公网 HTTPS 域名 |
 | --- | --- | --- | --- |
-| A：云主机托管个人助理 | Muse | `host_native`（`--stdio` 直传云主机磁盘路径）或 `https://` | **不需要 HTTPS 域名**：自带云主机，直接把 GitHub 仓库发给它执行 `--stdio --account <id>` 本地安装运行；若云主机出口 IP 触发 `40164`，按需配 L1 Outbox / L2 静态代理 / L3 无状态 relay |
-| B：纯云端隔离沙盒 | Gemini 定时任务、ChatGPT/Claude Web | `server_generate`（`asset://`） | **需要公网 HTTPS 域名**（独立 VPS 或临时 `cloudflared tunnel`）：调 MCP `generate_image` 返回短句柄 `asset://<id>`，像素 0 字节经过大模型上下文；Nginx 需开 `proxy_request_buffering off` |
-| C：本地 Agent / IDE | Claude Code、Antigravity、Cursor、Codex | `local_file`（仅 `--stdio`） | **不需要 HTTPS 域名**：直接传本地磁盘绝对路径或 `file:///...`；远程 HTTP 模式硬禁用以防路径穿越 |
+| **拓扑 1：同机直连** | **Muse 云主机直装** | 直接发 GitHub 仓库在云主机内跑 `--stdio --account <id>`，原生生图 + 磁盘路径直传 | **不需要** |
+| **拓扑 1：同机直连** | **Gemini + Computer Use（Mac/PC 本机授权）** | 本机 `--stdio` MCP 或一行确定性 CLI（`wechat-ops context / push-tietu / push-article / check / drafts / log`），直接传本机图片绝对路径 | **不需要** |
+| **拓扑 1：同机直连** | **本地 Agent / IDE**（Claude Code / Antigravity / Cursor / Codex） | `--stdio --account <id>` + `file://` 本地路径直读（0 Base64） | **不需要** |
+| **拓扑 2：纯云端隔离沙盒** | 未开 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT/Claude Web | 远程 `/mcp/<id>` + 服务端 `generate_image`（`asset://` 短句柄）；Nginx 需开 `proxy_request_buffering off` | **需要**（VPS 或临时 `cloudflared tunnel`） |
 
 ## 无云服务器（L0–L3）
 

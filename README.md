@@ -5,7 +5,9 @@
 - **只建草稿，绝不发表，绝不删除草稿**
 - **0 账号冷启动 + 5 步交互式建档**（CLI 向导与远程 MCP 对话双入口互通）
 - **保留并提纯实战方法论**：贴图封面四条铁律 / 事实七锚 / 标题留缺口 / 6 步润色 / 四道去 AI 味 / 科学复盘与动态信源调权
-- **统一 `ImageRef` 媒体层**：打通 Muse（自带云主机，直接发仓库 `--stdio` 安装，**无需 HTTPS 域名**）、Gemini/ChatGPT 纯云端沙盒（需要 HTTPS 域名 + 服务端 `generate_image` → `asset://` 短句柄，彻底解决 Base64 超限）与本地 Agent（`--stdio` 本地路径直读）
+- **统一 `ImageRef` 媒体层（双拓扑覆盖）**：
+  - **拓扑 1（同机直连，无需 HTTPS 域名）**：Muse 云主机直装、**Gemini Computer Use（Mac/PC 本机授权）**、本地 Agent/IDE（均支持 `--stdio` 与一行确定性 CLI，直读本机磁盘路径，**0 Base64 膨胀**）。
+  - **拓扑 2（纯云端隔离沙盒，需 HTTPS 域名）**：未开 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT/Claude Web（服务端 `generate_image` → `asset://` 短句柄）。
 - **无云服务器也能跑（L0 → L3 渐进阶梯 + `Outbox` 防丢稿）**
 - **三层规则继承覆写 + Diff 学习 + 一键回滚**
 
@@ -21,8 +23,16 @@ wechat-ops setup
 # 3. 体检 / 补推 / 启动服务
 wechat-ops doctor --rules
 wechat-ops flush
-wechat-ops serve --stdio --account <account_id>   # 本地 Agent 模式
-wechat-ops serve --host 127.0.0.1 --port 18787    # 远程 HTTP + OAuth 模式
+wechat-ops serve --stdio --account <account_id>   # 本地 Agent / Muse 云主机模式
+wechat-ops serve --host 127.0.0.1 --port 18787    # 远程 HTTP + OAuth 模式（拓扑 2）
+
+# 4. 一行确定性 CLI（Gemini Computer Use / 本机终端免 HTTPS 直调，图片直传磁盘路径）
+wechat-ops context <account_id> --archetype computer_use
+wechat-ops push-tietu <account_id> --title "标题" --content-file body.txt --image /abs/path/cover.png
+wechat-ops push-article <account_id> --title "标题" --html-file body.html --cover /abs/path/cover.jpg
+wechat-ops check <account_id>
+wechat-ops drafts <account_id>
+wechat-ops log <account_id> daily --text "已推记录"
 ```
 
 或使用 Docker 一键启动：
@@ -40,9 +50,13 @@ docker compose up -d
 | **L2 `proxy`** | 没服务器、不想管 IP 变动 | 填写静态出口代理 `WECHAT_PROXY_URL` |
 | **L3 `cloud_direct` / `relay`** | 有固定 IP 云服务器 / 7×24 云端助理（如 Gemini 定时任务） | 服务端直连微信或挂 20 行无状态 `deploy/nginx-wx-relay.conf.sample` |
 
-> **重要区分：Muse vs Gemini 网页端/客户端**
-> - **Muse（自带云主机，无需 HTTPS 域名）**：直接把本开源仓库地址发给 Muse，让它在自己的云主机内执行 `pip install -e . && wechat-ops serve --stdio --account <account_id>` 即可直接运行，图片走云主机磁盘路径直读，**全程不需要公网 HTTPS 域名或 Cloudflare Tunnel**；仅在云主机出口 IP 触发微信 `40164` 时，按需配合 L1 Outbox、L2 静态代理或 L3 无状态 relay 解决微信白名单。
-> - **Gemini 网页端/客户端、ChatGPT、Claude Web（纯云端隔离沙盒，必须有 HTTPS 域名）**：没有云服务器又想零成本尝鲜时，才需要在本地启动 `wechat-ops serve --host 127.0.0.1 --port 18787` 后，用 `cloudflared tunnel --url http://127.0.0.1:18787` 暴露临时 HTTPS 地址接入测试。
+> **按运行拓扑选连接方式（不按厂商名硬绑定）**
+> - **拓扑 1：同机直连（全程不需要公网 HTTPS 域名 / Cloudflare Tunnel）**
+>   - **Muse 云主机直装**：直接把 GitHub 仓库发给 Muse，在云主机内执行 `pip install -e . && wechat-ops serve --stdio --account <account_id>`。
+>   - **Gemini + Computer Use（Mac/PC 本机授权）**：装在自己电脑上，直接授权 Gemini 调用 `wechat-ops serve --stdio` 或一行确定性 CLI（`wechat-ops push-tietu --image /abs/path/cover.png`），图片像素不经过大模型上下文。
+>   - **本地 Agent / IDE**：Claude Code、Antigravity、Cursor、Codex、OpenCode 等直接挂载 `--stdio --account <account_id>`。
+> - **拓扑 2：纯云端隔离沙盒（必须有公网 HTTPS 域名）**
+>   - 仅当使用 **未开 Computer Use 的 Gemini 网页/手机端定时任务、ChatGPT、Claude Web**，或需要电脑关机 7×24 云端无人值守时，才需要 HTTPS 域名（独立 VPS 或无 VPS 临时尝鲜用的 `cloudflared tunnel`）+ 服务端 `generate_image`（`asset://`）。
 
 ## 统一图片引用 `ImageRef` 与服务端生图
 

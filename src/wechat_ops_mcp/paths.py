@@ -17,7 +17,7 @@ VALID_INFRA_TIERS = (
     "L3_cloud_direct",
     "L3_relay",
 )
-VALID_HOST_ARCHETYPES = ("muse", "gemini", "local_agent")
+VALID_HOST_ARCHETYPES = ("muse", "computer_use", "local_agent", "cloud_remote", "gemini")
 VALID_IMAGE_POLICIES = ("host_native", "server_generate", "local_file", "manual_photo")
 
 

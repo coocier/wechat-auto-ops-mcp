@@ -80,15 +80,17 @@ def _cmd_setup(args, paths):
         gcfg["wechat_api_base"] = _ask("请输入中转服务地址（如 https://wx-relay.example.com）", gcfg.get("wechat_api_base", ""))
 
     arch_raw = _ask(
-        "目标 AI 宿主原型（可多选逗号分隔：muse / gemini / local_agent）",
+        "目标运行拓扑/宿主（可多选逗号分隔）\n"
+        "  [拓扑1-同机直连，免HTTPS域名] muse(云主机直装) / computer_use(Gemini本机授权) / local_agent(本地IDE/Agent)\n"
+        "  [拓扑2-纯云端沙盒，需HTTPS域名] cloud_remote / gemini(未开Computer Use的网页定时任务)",
         ",".join(gcfg.get("host_archetypes") or ["muse"]),
     )
     archetypes = [a.strip() for a in arch_raw.split(",") if a.strip() in VALID_HOST_ARCHETYPES]
     gcfg["host_archetypes"] = archetypes or ["muse"]
 
-    if "gemini" in gcfg["host_archetypes"] or tier == "L3_cloud_direct":
+    if any(a in ("cloud_remote", "gemini") for a in gcfg["host_archetypes"]) or tier == "L3_cloud_direct":
         gcfg["base_url"] = _ask(
-            "远程 MCP 对外 HTTPS 域名（Gemini 等纯云端沙盒必填；仅用 Muse 云主机 --stdio 直装可留空）",
+            "远程 MCP 对外 HTTPS 域名（仅拓扑2纯云端沙盒必填；Muse 云主机 / Gemini Computer Use / 本地 Agent 可留空）",
             gcfg.get("base_url", ""),
         )
 
@@ -282,6 +284,93 @@ def _cmd_rules(args, paths):
     return 1
 
 
+def _read_text_or_file(text_val, file_val, label):
+    if file_val:
+        with open(file_val, encoding="utf-8") as f:
+            return f.read()
+    if text_val is not None:
+        return text_val
+    raise ValueError(f"必须提供 {label} 文本或对应文件参数")
+
+
+def _cmd_context(args, paths):
+    store = AccountStore(paths=paths)
+    aid = store.resolve_account(args.account)
+    rules_md = store.get_effective_rules(aid)
+    run_md = store.build_run_instructions(aid, shift=args.shift, host_archetype=args.archetype)
+    log_tail = "\n".join(store.read_account_file(aid, os.path.join("logs", "daily_log.md")).strip().splitlines()[-15:])
+    print(f"{run_md}\n\n---\n\n{rules_md}\n\n---\n\n## 防重复日志最近记录（末尾15行）\n\n{log_tail}")
+    return 0
+
+
+def _cmd_check(args, paths):
+    store = AccountStore(paths=paths)
+    wx = WeChatClient(paths=paths)
+    aid = store.resolve_account(args.account)
+    meta = store.get_account_meta(aid)
+    print(wx.check_account(aid, meta.get("name", aid)))
+    return 0
+
+
+def _cmd_drafts(args, paths):
+    store = AccountStore(paths=paths)
+    wx = WeChatClient(paths=paths)
+    aid = store.resolve_account(args.account)
+    meta = store.get_account_meta(aid)
+    print(wx.list_drafts(aid, meta.get("name", aid), offset=args.offset, count=args.count))
+    return 0
+
+
+def _cmd_push_tietu(args, paths):
+    store = AccountStore(paths=paths)
+    wx = WeChatClient(paths=paths)
+    aid = store.resolve_account(args.account)
+    meta = store.get_account_meta(aid)
+    content = _read_text_or_file(args.content, args.content_file, "--content / --content-file")
+    payload = {"title": args.title, "content": content, "author": args.author or ""}
+    if len(args.image) == 1:
+        payload["image_base64"] = args.image[0]
+    else:
+        payload["images"] = list(args.image)
+    msg = wx.push_tietu(aid, meta, payload, allow_local_files=True, export_only=args.export_only)
+    print(msg)
+    return 0
+
+
+def _cmd_push_article(args, paths):
+    store = AccountStore(paths=paths)
+    wx = WeChatClient(paths=paths)
+    aid = store.resolve_account(args.account)
+    meta = store.get_account_meta(aid)
+    content_html = _read_text_or_file(args.html, args.html_file, "--html / --html-file")
+    payload = {
+        "title": args.title,
+        "author": args.author or "",
+        "digest": args.digest or "",
+        "content_html": content_html,
+        "cover_base64": args.cover,
+        "images": list(args.image or []),
+        "content_source_url": args.source_url or "",
+    }
+    msg = wx.push_article(aid, meta, payload, allow_local_files=True, export_only=args.export_only)
+    print(msg)
+    return 0
+
+
+def _cmd_log(args, paths):
+    store = AccountStore(paths=paths)
+    aid = store.resolve_account(args.account)
+    log_map = {
+        "daily": "daily_log.md",
+        "analysis": "analysis_log.md",
+        "topic_pool": "topic_pool.md",
+        "pending": "pending.md",
+    }
+    text = _read_text_or_file(args.text, args.text_file, "--text / --text-file")
+    print(store.append_account_log(aid, log_map[args.log_kind], text))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="wechat-ops", description="Open-source multi-account WeChat Ops MCP CLI")
     parser.add_argument("--home", default=None, help="Override WECHAT_OPS_HOME directory")
@@ -322,9 +411,50 @@ def main(argv=None):
     p_fl.add_argument("--account", default=None)
     p_fl.add_argument("--job-id", default=None)
 
-    p_wf = sub.add_parser("export-workflows", help="Compile Archetype A/B/C workflow bundles")
+    p_wf = sub.add_parser("export-workflows", help="Compile workflow bundles for both topologies")
     p_wf.add_argument("--base-url", default="")
     p_wf.add_argument("--archetypes", default="")
+
+    # Deterministic 1-line CLI operational commands (designed for Gemini Computer Use / local shells)
+    p_ctx = sub.add_parser("context", help="Print run instructions, effective rules & recent daily log")
+    p_ctx.add_argument("account")
+    p_ctx.add_argument("--shift", default=None)
+    p_ctx.add_argument("--archetype", default="computer_use", choices=list(VALID_HOST_ARCHETYPES))
+
+    p_chk = sub.add_parser("check", help="Read-only check WeChat draft API connectivity")
+    p_chk.add_argument("account")
+
+    p_dr = sub.add_parser("drafts", help="List existing drafts in WeChat draft box (read-only)")
+    p_dr.add_argument("account")
+    p_dr.add_argument("--offset", type=int, default=0)
+    p_dr.add_argument("--count", type=int, default=20)
+
+    p_pt = sub.add_parser("push-tietu", help="Push newspic draft using local disk image path (0 Base64)")
+    p_pt.add_argument("account")
+    p_pt.add_argument("--title", required=True)
+    p_pt.add_argument("--content", default=None)
+    p_pt.add_argument("--content-file", default=None)
+    p_pt.add_argument("--image", action="append", required=True, help="Local path, file://, asset://, or https:// (repeatable)")
+    p_pt.add_argument("--author", default="")
+    p_pt.add_argument("--export-only", action="store_true")
+
+    p_pa = sub.add_parser("push-article", help="Push news article draft using local disk image path (0 Base64)")
+    p_pa.add_argument("account")
+    p_pa.add_argument("--title", required=True)
+    p_pa.add_argument("--html", default=None)
+    p_pa.add_argument("--html-file", default=None)
+    p_pa.add_argument("--cover", required=True, help="Cover image path / file:// / asset:// / https://")
+    p_pa.add_argument("--image", action="append", default=[], help="Inline image matching {{img1}}..{{imgN}} (repeatable)")
+    p_pa.add_argument("--digest", default="")
+    p_pa.add_argument("--author", default="")
+    p_pa.add_argument("--source-url", default="")
+    p_pa.add_argument("--export-only", action="store_true")
+
+    p_lg = sub.add_parser("log", help="Append an entry to an account log")
+    p_lg.add_argument("account")
+    p_lg.add_argument("log_kind", choices=["daily", "analysis", "topic_pool", "pending"])
+    p_lg.add_argument("--text", default=None)
+    p_lg.add_argument("--text-file", default=None)
 
     p_rules = sub.add_parser("rules", help="Inspect, audit, or rollback per-account rules")
     rsub = p_rules.add_subparsers(dest="rules_action", required=True)
@@ -345,6 +475,12 @@ def main(argv=None):
         "doctor": _cmd_doctor,
         "flush": _cmd_flush,
         "export-workflows": _cmd_export_workflows,
+        "context": _cmd_context,
+        "check": _cmd_check,
+        "drafts": _cmd_drafts,
+        "push-tietu": _cmd_push_tietu,
+        "push-article": _cmd_push_article,
+        "log": _cmd_log,
         "rules": _cmd_rules,
     }
     code = handlers[args.command](args, paths)

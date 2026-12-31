@@ -676,9 +676,15 @@ class AccountStore:
                 "图片通道（Muse 云主机）：若通过 `--stdio` 直接安装在 Muse 云主机内，使用宿主内置生图并直接传入云主机磁盘路径（`file://` 或绝对路径，零 Base64 膨胀）；"
                 "若经远程 HTTP 端点连接，优先传 `https://` 直链或调用 `generate_image`（`asset://`）。"
             )
-        elif host_archetype == "gemini" or (not host_archetype and image_policy == "server_generate"):
+        elif host_archetype == "computer_use":
             img_line = (
-                "图片通道（防 Base64 超限）：调用服务端 `generate_image` 获取 `asset://...` 短句柄，"
+                "图片通道（Gemini Computer Use / 本机授权）：无需公网 HTTPS 域名。"
+                "可直接挂载本地 `--stdio` MCP，或直接调用一行确定性 CLI（`wechat-ops push-tietu` / `wechat-ops push-article`），"
+                "传入本机磁盘绝对路径（`--image /abs/path/cover.png` 或 `file:///...`），像素 0 字节经过大模型上下文，零 Base64 膨胀。"
+            )
+        elif host_archetype in ("gemini", "cloud_remote") or (not host_archetype and image_policy == "server_generate"):
+            img_line = (
+                "图片通道（纯云端隔离沙盒，防 Base64 超限）：调用服务端 `generate_image` 获取 `asset://...` 短句柄，"
                 "再将 `asset://...` 传入推送工具；禁止把大图序列化成 Base64 塞进对话参数。"
             )
         elif host_archetype == "local_agent" or (not host_archetype and image_policy == "local_file"):

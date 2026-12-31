@@ -57,7 +57,7 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
 
         wf_txt, is_err = self._call(
             "compile_automation_workflows",
-            {"base_url": "https://mcp.example.org", "archetypes": ["muse", "gemini", "local_agent"]},
+            {"base_url": "https://mcp.example.org", "archetypes": ["muse", "computer_use", "cloud_remote", "local_agent"]},
         )
         self.assertFalse(is_err)
         wf = json.loads(wf_txt)
@@ -68,15 +68,29 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
         self.assertIn("wechat-ops-tech-demo", mcp_json["mcpServers"])
         self.assertIn("--stdio", mcp_json["mcpServers"]["wechat-ops-tech-demo"]["args"])
 
-        # Verify Archetype B prompt enforces asset://
+        # Verify Topology 2 (cloud_remote) prompt enforces asset://
         gem_prompt = open(
-            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_gemini.md"),
+            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_cloud_remote.md"),
             encoding="utf-8",
         ).read()
         self.assertIn("asset://", gem_prompt)
         self.assertIn("generate_image", gem_prompt)
 
-        # Verify Archetype A (Muse) cloud-host guide exists and explicitly requires no HTTPS domain
+        # Verify Topology 1 (Gemini Computer Use) Feature Map and prompt
+        cu_guide = open(
+            os.path.join(self.paths.workflows_dir, "clients", "computer-use-cli.md"),
+            encoding="utf-8",
+        ).read()
+        self.assertIn("无需 HTTPS 域名", cu_guide)
+        self.assertIn("wechat-ops push-tietu tech-demo", cu_guide)
+        cu_prompt = open(
+            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_computer_use.md"),
+            encoding="utf-8",
+        ).read()
+        self.assertIn("Gemini Computer Use", cu_prompt)
+        self.assertIn("无需公网 HTTPS 域名", cu_prompt)
+
+        # Verify Topology 1 (Muse) cloud-host guide exists and explicitly requires no HTTPS domain
         muse_guide = open(
             os.path.join(self.paths.workflows_dir, "clients", "muse-cloud-host.md"),
             encoding="utf-8",
@@ -88,7 +102,7 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
             os.path.join(self.paths.workflows_dir, "clients", "remote-endpoints.md"),
             encoding="utf-8",
         ).read()
-        self.assertIn("无需 HTTPS 域名", remote_ep)
+        self.assertIn("拓扑 1 用户注意", remote_ep)
         self.assertIn("必须提供公网 HTTPS 域名", remote_ep)
 
         muse_prompt = open(
