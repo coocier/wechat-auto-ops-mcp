@@ -1,0 +1,46 @@
+{
+  "id": "tech-indie",
+  "name": "科技 / AI / 独立开发",
+  "summary": "面向泛科技读者、AI 使用者与独立开发者，侧重熟悉生活入口 + 陌生技术增量。",
+  "default_positioning": "科技与独立开发信息差（熟悉入口 + 陌生增量）",
+  "default_audience": "对科技、AI、开源软件、效率工具与数字生活感兴趣的泛科技读者与独立开发者",
+  "default_persona": "懂技术的务实朋友：讲清楚谁做了什么、带来什么变化与代价，少喊口号少堆术语",
+  "default_forbidden_topics": "纯融资金额通稿、毫无实测依据的跑分榜单、加密货币行情喊单、无科技锚点的纯社会纠纷八卦、医疗功效断言、金融荐股、外链导流",
+  "default_content_modes": ["tietu", "article"],
+  "default_schedule_mode": "shifts",
+  "default_freshness_days": 3,
+  "tietu_defaults": {
+    "title_max_len": 20,
+    "content_min_len": 50,
+    "content_max_len": 600,
+    "min_paragraphs": 3,
+    "require_hashtags": true,
+    "max_images": 3
+  },
+  "cover_style_hint": "高对比深色或品牌色块底 + 占画面 35% 以上的具象立体主体 + 3-5 字超大主标题；禁用机器人/大脑/芯片套图与廉价发光",
+  "noise_filters": [
+    "跳过纯融资通稿、企业人事变动与新品发布会流水账",
+    "跳过无具体数字或真实后果的跑分/爆料水稿",
+    "加密代币与行情波动稿一律过滤",
+    "二手资讯须回溯到一手博客、官方文档或公告原文",
+    "专利/预测/内测类信息必须在标题或首句标注阶段限定词"
+  ],
+  "sources": [
+    {"category": "AI 实战/商业", "name": "simonwillison.net", "url": "https://simonwillison.net/atom/entries/", "signal": "一手实测", "freshness": "3 天", "note": "LLM 一手实践与工具评测，数字与细节直接作增量"},
+    {"category": "AI 实战/商业", "name": "theregister.com", "url": "https://www.theregister.com/headlines.atom", "signal": "翻车/合规", "freshness": "2 天", "note": "关注 AI 故障、成本与合规事件，跳过企业人事稿"},
+    {"category": "AI 实战/商业", "name": "decrypt.co", "url": "https://decrypt.co/feed", "signal": "商业/政策", "freshness": "2 天", "note": "只看 AI 与大公司动态，过滤加密行情"},
+    {"category": "AI 实战/商业", "name": "techcrunch.com", "url": "https://techcrunch.com/feed/", "signal": "消费产品", "freshness": "2 天", "note": "只看 AI 创业与消费产品，跳过通稿"},
+    {"category": "手机/硬件", "name": "androidauthority.com", "url": "https://www.androidauthority.com/feed/", "signal": "日常后果", "freshness": "2 天", "note": "关注手机日常体验影响，跳过跑分爆料"},
+    {"category": "手机/硬件", "name": "electrek.co", "url": "https://electrek.co/feed/", "signal": "电池/出行", "freshness": "2 天", "note": "电池、充电、价格与车主体验"},
+    {"category": "手机/硬件", "name": "tomshardware.com", "url": "https://www.tomshardware.com/feeds.xml", "signal": "硬件供应", "freshness": "2 天", "note": "芯片/显卡价格与供应变化"},
+    {"category": "手机/硬件", "name": "ifanr.com", "url": "https://www.ifanr.com/feed", "signal": "中文实测", "freshness": "2 天", "note": "中文消费科技拆解与价格，跳过新品通稿"},
+    {"category": "开源/开发者", "name": "linuxiac.com", "url": "https://linuxiac.com/feed/", "signal": "开源替代", "freshness": "4 天", "note": "桌面与工具替代方案，跳过小版本流水账"},
+    {"category": "开源/开发者", "name": "seangoedecke.com", "url": "https://seangoedecke.com/rss.xml", "signal": "工程判断", "freshness": "7 天", "note": "个人博客 AI 工程一手判断"},
+    {"category": "开源/开发者", "name": "itsfoss.com", "url": "https://itsfoss.com/rss/", "signal": "日常痛点", "freshness": "4 天", "note": "Linux 与开源工具实用痛点"},
+    {"category": "深度科技/科学", "name": "bbc.com (Tech)", "url": "https://feeds.bbci.co.uk/news/technology/rss.xml", "signal": "硬增量", "freshness": "2 天", "note": "科技频道事实参照"},
+    {"category": "深度科技/科学", "name": "theguardian.com (Tech)", "url": "https://www.theguardian.com/technology/rss", "signal": "科技×社会", "freshness": "3 天", "note": "科技与社会交叉、科学发现"},
+    {"category": "深度科技/科学", "name": "kottke.org", "url": "https://feeds.kottke.org/main", "signal": "奇闻增量", "freshness": "4 天", "note": "个人精选链接博客，事实须回原文核实"},
+    {"category": "深度科技/科学", "name": "arstechnica.com", "url": "https://feeds.arstechnica.com/arstechnica/index", "signal": "深度数字", "freshness": "3 天", "note": "深度报道补硬数字，跳过游戏影评"},
+    {"category": "中文科技快讯", "name": "cnbeta.com.tw", "url": "https://rss.cnbeta.com.tw/", "signal": "快讯坐标", "freshness": "1 天", "note": "只捞 AI/硬件/平台规则，跳过软件小版本"}
+  ]
+}

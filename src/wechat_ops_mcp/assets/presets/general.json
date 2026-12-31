@@ -1,0 +1,32 @@
+{
+  "id": "general",
+  "name": "通用自定义（任意垂类）",
+  "summary": "适合财经、职场、读书、美食、教育、家居等任意垂类的纯净起点，按交互向导填入你的定位与信源。",
+  "default_positioning": "聚焦垂直领域，提供普通人看得懂、带得走的实用信息与独立判断",
+  "default_audience": "关注本领域的公众号读者",
+  "default_persona": "真诚、克制、讲事实说人话的同行者",
+  "default_forbidden_topics": "政治敏感、医疗功效断言、金融荐股、虚假广告、诱导分享/关注、外链导流、编造亲身经历",
+  "default_content_modes": ["tietu"],
+  "default_schedule_mode": "adhoc",
+  "default_freshness_days": 7,
+  "tietu_defaults": {
+    "title_max_len": 20,
+    "content_min_len": 50,
+    "content_max_len": 600,
+    "min_paragraphs": 3,
+    "require_hashtags": true,
+    "max_images": 1
+  },
+  "cover_style_hint": "主体清晰、文字克制、缩略图可读；避免密集小字与促销贴纸感",
+  "noise_filters": [
+    "排除纯通稿、软文促销与夸张标题党",
+    "排除无可核实来源与具体案例的空洞观点",
+    "涉及数字、价格、政策或时间节点时必须核实一手来源",
+    "与本号定位和目标读者无关的内容直接跳过"
+  ],
+  "sources": [
+    {"category": "一手来源", "name": "领域官方文档/报告/公告", "url": "填写你常用的官方入口", "signal": "权威核实", "freshness": "7 天", "note": "核实事实与数据"},
+    {"category": "社区信号", "name": "目标读者常逛的论坛/社区", "url": "填写社区链接或关键词", "signal": "痛点发现", "freshness": "7 天", "note": "挖掘高频疑问与争议点"},
+    {"category": "RSS / 媒体", "name": "精选 RSS 订阅源", "url": "填写 RSS/Atom 地址", "signal": "持续增量", "freshness": "7 天", "note": "建议控制在 5-15 个高质量源"}
+  ]
+}

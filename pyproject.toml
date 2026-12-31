@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-auto-ops-mcp"
+version = "1.0.0"
+description = "Open-source multi-account WeChat Official Account operations & draft-only MCP server with interactive onboarding, L0-L3 deployment ladder, unified ImageRef, and 3-layer rule iteration."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["wechat", "mcp", "model-context-protocol", "automation", "draft"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+
+[project.scripts]
+wechat-ops = "wechat_ops_mcp.cli:main"
+wechat-ops-mcp = "wechat_ops_mcp.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wechat_ops_mcp = [
+  "assets/shared/deai/*.md",
+  "assets/shared/skills/*.md",
+  "assets/shared/templates/*.md",
+  "assets/shared/templates/logs/*.md",
+  "assets/presets/*.json",
+]

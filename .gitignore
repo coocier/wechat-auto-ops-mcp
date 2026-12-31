@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Secrets & local user data (never commit)
+secrets/
+*.key
+*.pem
+*.env
+.env
+.env.*
+mcp_accounts.json
+password.txt
+state.json
+.wechat-ops-mcp/
+outbox/
+tmp_assets/
+workflows/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

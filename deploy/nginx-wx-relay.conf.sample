@@ -1,0 +1,30 @@
+# Minimal stateless fixed-IP reverse proxy for api.weixin.qq.com.
+# Access logs MUST remain off so appsecret/access_token are never logged to disk.
+server {
+    listen 443 ssl;
+    server_name wx-relay.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/wx-relay.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/wx-relay.example.com/privkey.pem;
+
+    access_log off;
+    error_log  /var/log/nginx/wx-relay.error.log warn;
+
+    client_max_body_size 15m;
+
+    location /cgi-bin/ {
+        if ($http_x_relay_token != "REPLACE_WITH_STRONG_TOKEN") {
+            return 403;
+        }
+        proxy_pass https://api.weixin.qq.com;
+        proxy_ssl_server_name on;
+        proxy_set_header Host api.weixin.qq.com;
+        proxy_set_header X-Relay-Token "";
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+    location / {
+        return 404;
+    }
+}
