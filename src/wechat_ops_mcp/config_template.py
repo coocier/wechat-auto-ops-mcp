@@ -14,12 +14,10 @@ from .doctor import run_doctor
 from .frontmatter import _parse_scalar, _split_kv, _strip_comment
 from .paths import (
     BUILTIN_TEMPLATES_DIR,
-    VALID_HOST_ARCHETYPES,
+    VALID_DELIVERY_MODES,
     VALID_IMAGE_POLICIES,
-    VALID_INFRA_TIERS,
 )
 from .presets import list_presets
-from .workflow_compiler import compile_workflows
 
 DEFAULT_CONFIG_FILENAME = "wechat-ops.yaml"
 
@@ -38,7 +36,6 @@ PLACEHOLDER_MARKERS = (
     "your_",
     "wx_example",
     "wx000000",
-    "mcp.example.com",
     "wx-relay.example.com",
 )
 
@@ -268,51 +265,32 @@ def validate_config_doc(doc):
         errors.append("缺少 `global` 对象配置节")
         graw = {}
 
-    tier = str(graw.get("infra_tier") or "").strip()
-    if tier not in VALID_INFRA_TIERS:
+    if "infra_tier" in graw:
         errors.append(
-            f"global.infra_tier ({tier!r}) 非法，可选值：{', '.join(VALID_INFRA_TIERS)}"
+            "global.infra_tier 已移除，请改用 global.delivery_mode（可选值：local_export, direct, ssh_bridge）"
+        )
+    if "host_" + "archetypes" in graw:
+        errors.append(
+            "旧多平台字段已在核心配置中移除；请删除该字段并只保留 delivery_mode 等核心参数"
+        )
+    if "base_url" in graw:
+        errors.append(
+            "global.base_url 已移除（核心 MCP 仅支持 stdio），请删除该字段"
         )
 
-    arch_raw = graw.get("host_archetypes")
-    if isinstance(arch_raw, str):
-        archetypes = [a.strip() for a in arch_raw.split(",") if a.strip()]
-    elif isinstance(arch_raw, list):
-        archetypes = [str(a).strip() for a in arch_raw if str(a).strip()]
-    else:
-        archetypes = []
-    if not archetypes:
+    mode = str(graw.get("delivery_mode") or "").strip()
+    if mode not in VALID_DELIVERY_MODES:
         errors.append(
-            f"global.host_archetypes 不能为空，可选值：{', '.join(VALID_HOST_ARCHETYPES)}"
+            f"global.delivery_mode ({mode!r}) 非法，可选值：{', '.join(VALID_DELIVERY_MODES)}"
         )
-    else:
-        bad_arch = [a for a in archetypes if a not in VALID_HOST_ARCHETYPES]
-        if bad_arch:
-            errors.append(
-                f"global.host_archetypes 含非法值：{bad_arch}，可选值：{', '.join(VALID_HOST_ARCHETYPES)}"
-            )
 
-    base_url = str(graw.get("base_url") or "").strip()
-    wx_api_base = str(graw.get("wechat_api_base") or "https://api.weixin.qq.com").strip()
-    wx_proxy_url = str(graw.get("wechat_proxy_url") or "").strip()
     ssh_bridge = graw.get("ssh_bridge") if isinstance(graw.get("ssh_bridge"), dict) else {}
 
-    if tier == "L2_proxy" and is_placeholder_value(wx_proxy_url):
-        errors.append("global.infra_tier=L2_proxy 时，必须填写有效的 global.wechat_proxy_url")
-    if tier == "L3_ssh_bridge":
+    if mode == "ssh_bridge":
         if is_placeholder_value(ssh_bridge.get("host")):
-            errors.append("global.infra_tier=L3_ssh_bridge 时，必须填写有效的 global.ssh_bridge.host")
+            errors.append("global.delivery_mode=ssh_bridge 时，必须填写有效的 global.ssh_bridge.host")
         if "port" in ssh_bridge and ssh_bridge["port"] not in (None, ""):
             _check_pos_int(ssh_bridge["port"], "global.ssh_bridge.port", errors, max_cap=65535)
-    if tier == "L3_relay":
-        if is_placeholder_value(wx_api_base) or wx_api_base.rstrip("/") == "https://api.weixin.qq.com":
-            errors.append("global.infra_tier=L3_relay 时，必须将 global.wechat_api_base 改为你的中转域名")
-
-    needs_https = tier == "L3_cloud_direct" or any(a in ("gemini", "cloud_remote") for a in archetypes)
-    if needs_https and is_placeholder_value(base_url):
-        warnings.append(
-            "当前选择了纯云端沙盒（gemini / cloud_remote）或 L3_cloud_direct，建议在 global.base_url 填入你的公网 HTTPS 域名。"
-        )
 
     ig = graw.get("image_gen")
     ig_enabled = False
@@ -494,14 +472,7 @@ def validate_config_doc(doc):
 
 def _build_global_config(graw, existing_gcfg):
     merged = dict(existing_gcfg)
-    merged["infra_tier"] = str(graw.get("infra_tier") or existing_gcfg.get("infra_tier", "L0_local_export")).strip()
-    arch_raw = graw.get("host_archetypes")
-    if isinstance(arch_raw, str):
-        merged["host_archetypes"] = [a.strip() for a in arch_raw.split(",") if a.strip()]
-    elif isinstance(arch_raw, list):
-        merged["host_archetypes"] = [str(a).strip() for a in arch_raw if str(a).strip()]
-    if "base_url" in graw:
-        merged["base_url"] = str(graw.get("base_url") or "").strip()
+    merged["delivery_mode"] = str(graw.get("delivery_mode") or existing_gcfg.get("delivery_mode", "local_export")).strip()
     if "wechat_api_base" in graw:
         merged["wechat_api_base"] = str(graw.get("wechat_api_base") or "https://api.weixin.qq.com").strip()
     if "wechat_proxy_url" in graw:
@@ -579,7 +550,6 @@ def apply_config_file(config_path, paths, dry_run=False, offline=False):
         aid = validate_account_id(acct["account_id"])
         cfg = dict(acct)
         cfg["account_id"] = aid
-        cfg.setdefault("workflow_targets", gcfg["host_archetypes"])
         action = "update" if store.account_exists(aid) else "create"
         plan.append({"account_id": aid, "name": cfg.get("name", aid), "action": action, "config": cfg})
 
@@ -598,7 +568,6 @@ def apply_config_file(config_path, paths, dry_run=False, offline=False):
         res = store.upsert_account_config(p["config"])
         results.append({"account_id": res["account_id"], "name": p["name"], "action": res["action"], "path": res["path"]})
 
-    wf = compile_workflows(store, paths)
     report = run_doctor(paths, offline=offline, check_rules=True)
     return {
         "dry_run": False,
@@ -606,6 +575,5 @@ def apply_config_file(config_path, paths, dry_run=False, offline=False):
         "global_config": gcfg,
         "accounts": results,
         "warnings": warnings,
-        "workflows": wf,
         "doctor": report,
     }

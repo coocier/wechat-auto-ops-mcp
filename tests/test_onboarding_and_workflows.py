@@ -1,5 +1,4 @@
 import json
-import os
 import shutil
 import tempfile
 import unittest
@@ -8,7 +7,7 @@ from wechat_ops_mcp.mcp_server import MCPDispatcher
 from wechat_ops_mcp.paths import WorkspacePaths
 
 
-class TestOnboardingAndWorkflows(unittest.TestCase):
+class TestOnboardingAndReadonly(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="wxops_onboard_")
         self.paths = WorkspacePaths(home_dir=self.tmp)
@@ -22,7 +21,7 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
         res = d.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}})
         return res["result"]["content"][0]["text"], res["result"]["isError"]
 
-    def test_mcp_onboarding_and_compile_three_archetypes(self):
+    def test_mcp_onboarding_and_platform_agnostic_run_instructions(self):
         txt, is_err = self._call("list_domain_presets")
         self.assertFalse(is_err)
         ids = [p["id"] for p in json.loads(txt)["presets"]]
@@ -55,64 +54,21 @@ class TestOnboardingAndWorkflows(unittest.TestCase):
         )
         self.assertFalse(is_err)
 
-        wf_txt, is_err = self._call(
-            "compile_automation_workflows",
-            {"base_url": "https://mcp.example.org", "archetypes": ["muse", "computer_use", "cloud_remote", "local_agent"]},
-        )
+        status_txt, is_err = self._call("onboarding_status")
         self.assertFalse(is_err)
-        wf = json.loads(wf_txt)
-        self.assertEqual(sorted(wf["accounts"]), ["life-demo", "tech-demo"])
+        status = json.loads(status_txt)
+        self.assertEqual(status["delivery_mode"], "local_export")
+        self.assertNotIn("host_archetypes", status)
+        self.assertNotIn("workflows_compiled", status)
 
-        # Verify mcpServers JSON
-        mcp_json = json.load(open(os.path.join(self.paths.workflows_dir, "clients", "claude-cursor-mcp.json"), encoding="utf-8"))
-        self.assertIn("wechat-ops-tech-demo", mcp_json["mcpServers"])
-        self.assertIn("--stdio", mcp_json["mcpServers"]["wechat-ops-tech-demo"]["args"])
+        inst_srv, is_err = self._call("get_run_instructions", {"account_id": "tech-demo", "shift": "morning"})
+        self.assertFalse(is_err)
+        self.assertIn("asset://", inst_srv)
+        self.assertIn("generate_image", inst_srv)
 
-        # Verify Topology 2 (cloud_remote) prompt enforces asset://
-        gem_prompt = open(
-            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_cloud_remote.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("asset://", gem_prompt)
-        self.assertIn("generate_image", gem_prompt)
-
-        # Verify Topology 1 (Gemini Computer Use) Feature Map and prompt
-        cu_guide = open(
-            os.path.join(self.paths.workflows_dir, "clients", "computer-use-cli.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("无需 HTTPS 域名", cu_guide)
-        self.assertIn("半自动单次推送", cu_guide)
-        self.assertIn("wechat-ops push-tietu tech-demo", cu_guide)
-        cu_prompt = open(
-            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_computer_use.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("Gemini Computer Use", cu_prompt)
-        self.assertIn("无需公网 HTTPS 域名", cu_prompt)
-
-        # Verify Topology 1 (Muse) cloud-host guide exists and explicitly requires no HTTPS domain
-        muse_guide = open(
-            os.path.join(self.paths.workflows_dir, "clients", "muse-cloud-host.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("不需要公网 HTTPS 域名", muse_guide)
-        self.assertIn("L3_ssh_bridge", muse_guide)
-        self.assertIn("出口 IP 是动态不固定的", muse_guide)
-
-        remote_ep = open(
-            os.path.join(self.paths.workflows_dir, "clients", "remote-endpoints.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("拓扑 1 用户注意", remote_ep)
-        self.assertIn("必须提供公网 HTTPS 域名", remote_ep)
-        self.assertIn("gdrive://", remote_ep)
-
-        muse_prompt = open(
-            os.path.join(self.paths.workflows_dir, "prompts", "tech-demo_morning_muse.md"),
-            encoding="utf-8",
-        ).read()
-        self.assertIn("Muse 云主机", muse_prompt)
+        inst_local, is_err = self._call("get_run_instructions", {"account_id": "life-demo"})
+        self.assertFalse(is_err)
+        self.assertIn("file://", inst_local)
 
     def test_readonly_config_locks_mutations(self):
         self._call("upsert_account_config", {"account_id": "demo", "name": "Demo"})

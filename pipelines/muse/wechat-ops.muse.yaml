@@ -1,0 +1,54 @@
+# Muse 官方流水线配置范例（ssh_bridge 模式，不含任何密钥）
+#
+# 用法：
+#   1. 将本文件复制为 Muse 云主机的 `~/.wechat-ops-mcp/wechat-ops.yaml`
+#   2. 把下方 `ssh_bridge.host` / `user` / `port` 改成你的固定 IP 云服务器信息
+#   3. 微信 AppSecret 只在固定 IP 云服务器上执行 `wechat-ops set-secret --account my-tech-account`
+#   4. 在 Muse 云主机执行 `wechat-ops apply --offline`
+
+version: 1
+
+global:
+  delivery_mode: ssh_bridge
+  wechat_api_base: "https://api.weixin.qq.com"
+  wechat_proxy_url: ""
+  ssh_bridge:
+    host: "203.0.113.10"                 # 替换为你自己的固定 IP 云服务器 IP 或域名
+    user: "root"                         # 替换为 SSH 登录用户名
+    port: 22
+    key_path: ""                         # 留空使用默认 ~/.ssh/ 私钥
+    remote_cmd: "wechat-ops remote-push"
+    remote_home: ""                      # 远端 WECHAT_OPS_HOME 非默认时填写
+  image_gen:
+    enabled: false
+    default_provider: ""
+    providers: {}
+
+accounts:
+  - account_id: my-tech-account
+    name: "我的示例公众号"
+    preset: tech-indie
+    content_modes: [tietu, article]
+    default_mode: tietu
+    schedule_mode: shifts
+    shifts:
+      morning:
+        label: "上午班 08:00"
+        batch_size: 2
+      evening:
+        label: "晚班 18:30"
+        batch_size: 2
+    image_policy: host_native
+    deai_skills: [humanizer-zh, shuorenhua, de-ai-writing, humanizer-chinese]
+    freshness_days: 3
+    tietu:
+      title_max_len: 20
+      content_min_len: 50
+      content_max_len: 600
+      min_paragraphs: 3
+      require_hashtags: true
+      max_images: 3
+    article:
+      title_max_len: 64
+      digest_max_len: 120
+      max_images: 20

@@ -12,7 +12,6 @@ schedule_mode: {{schedule_mode}}
 {{shifts_block}}image_policy: {{image_policy}}
 deai_skills: {{deai_skills}}
 focus_regions: {{focus_regions}}
-workflow_targets: {{workflow_targets}}
 tietu:
   title_max_len: {{tietu_title_max_len}}
   content_min_len: {{tietu_content_min_len}}
@@ -46,9 +45,9 @@ collections: {{collections}}
 - **支持形态**：{{content_modes}}（默认：{{default_mode}}）
 - **发布节奏**：{{schedule_mode}}
 - **配图/生图策略**：`{{image_policy}}`
-  - `host_native`：使用宿主 AI 平台内置生图（适合托管型个人助理）
-  - `server_generate`：调用 MCP `generate_image` 返回 `asset://` 短句柄（推荐纯云端隔离沙盒，避免 Base64 超限）
-  - `local_file`：本地 `--stdio` 模式直接传磁盘路径（零上下文膨胀）
+  - `host_native`：使用宿主 AI 平台内置生图（优先传本地磁盘路径 `file://` 或 `https://` 直链）
+  - `server_generate`：调用核心 MCP `generate_image` 返回 `asset://` 短句柄
+  - `local_file`：直接传本地磁盘路径（零上下文膨胀）
   - `manual_photo`：使用人工实拍或自有图库
 - **启用去 AI 味技能**：{{deai_skills}}
 - **重点地域（可选）**：{{focus_regions}}

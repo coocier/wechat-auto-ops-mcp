@@ -9,7 +9,6 @@ import tempfile
 import unittest
 
 from wechat_ops_mcp.config_template import (
-    ConfigValidationError,
     apply_config_file,
     init_config_workspace,
     load_config_file,
@@ -57,16 +56,21 @@ class TestConfigTemplate(unittest.TestCase):
         errors, warnings = validate_config_doc(doc)
         self.assertEqual(errors, [], f"官方示例模板应 0 错误：{errors}")
         self.assertEqual(warnings, [], f"官方示例模板应 0 警告：{warnings}")
-        self.assertEqual(doc["global"]["infra_tier"], "L0_local_export")
+        self.assertEqual(doc["global"]["delivery_mode"], "local_export")
         self.assertEqual(doc["accounts"][0]["account_id"], "my-tech-account")
+
+        # Muse official pipeline example must also validate cleanly
+        muse_doc = load_config_file(os.path.join(ROOT_DIR, "pipelines", "muse", "wechat-ops.muse.yaml"))
+        m_err, m_warn = validate_config_doc(muse_doc)
+        self.assertEqual(m_err, [], f"Muse 范例配置应 0 错误：{m_err}")
+        self.assertEqual(m_warn, [], f"Muse 范例配置应 0 警告：{m_warn}")
+        self.assertEqual(muse_doc["global"]["delivery_mode"], "ssh_bridge")
 
     def test_yaml_parser_edge_cases(self):
         sample = """
 # 顶部注释
 global:
-  infra_tier: L0_local_export # 行尾注释
-  host_archetypes: [local_agent, muse]
-  base_url: "https://example.com/a#b"
+  delivery_mode: local_export # 行尾注释
 accounts:
   # 第一项前注释
   - account_id: acct-one
@@ -83,14 +87,14 @@ accounts:
       - "https://plain.example.com/feed"
 """
         doc = parse_yaml_document(sample)
-        self.assertEqual(doc["global"]["base_url"], "https://example.com/a#b")
+        self.assertEqual(doc["global"]["delivery_mode"], "local_export")
         self.assertEqual(doc["accounts"][0]["name"], "测试号 #1")
         self.assertEqual(doc["accounts"][0]["shifts"]["morning"]["label"], "上午班 08:00")
         self.assertEqual(doc["accounts"][0]["sources"][0]["url"], "https://blog.example.com/rss.xml")
         self.assertEqual(doc["accounts"][0]["sources"][1], "https://plain.example.com/feed")
 
         with self.assertRaises(ValueError) as ctx_tab:
-            parse_yaml_document("global:\n\tinfra_tier: L0_local_export\n")
+            parse_yaml_document("global:\n\tdelivery_mode: local_export\n")
         self.assertIn("第 2 行", str(ctx_tab.exception))
         self.assertIn("Tab", str(ctx_tab.exception))
 
@@ -98,11 +102,12 @@ accounts:
             parse_yaml_document("global:\n  not_a_kv_pair\n")
         self.assertIn("第 2 行", str(ctx_bad.exception))
 
-    def test_validation_catches_secrets_and_all_errors_in_one_pass(self):
+    def test_validation_catches_legacy_fields_secrets_and_all_errors(self):
         bad_doc = {
             "global": {
-                "infra_tier": "L9_unknown",
-                "host_archetypes": ["bogus_host"],
+                "infra_tier": "L0_local_export",
+                "base_url": "https://old.example.com",
+                "delivery_mode": "invalid_mode",
                 "image_gen": {"enabled": True, "default_provider": "openai", "providers": {}},
                 "api_key": "sk-should-be-blocked",
             },
@@ -125,10 +130,11 @@ accounts:
         }
         errors, _ = validate_config_doc(bad_doc)
         joined = "\n".join(errors)
+        self.assertIn("global.infra_tier 已移除", joined)
+        self.assertIn("global.base_url 已移除", joined)
         self.assertIn("global.api_key", joined)
         self.assertIn("secret", joined)
-        self.assertIn("global.infra_tier", joined)
-        self.assertIn("global.host_archetypes", joined)
+        self.assertIn("global.delivery_mode", joined)
         self.assertIn("default_provider", joined)
         self.assertIn("account_id 重复", joined)
         self.assertIn("no-such-preset", joined)
@@ -137,19 +143,14 @@ accounts:
         self.assertIn("超过微信接口上限 32", joined)
         self.assertIn("content_min_len 不能大于 content_max_len", joined)
 
-        # Tier-specific required fields
-        tier_doc = {
-            "global": {"infra_tier": "L2_proxy", "host_archetypes": ["local_agent"]},
+        ssh_doc = {
+            "global": {"delivery_mode": "ssh_bridge"},
             "accounts": [{"account_id": "demo", "name": "Demo", "preset": "general"}],
         }
-        e_proxy, _ = validate_config_doc(tier_doc)
-        self.assertTrue(any("wechat_proxy_url" in e for e in e_proxy))
-
-        tier_doc["global"]["infra_tier"] = "L3_ssh_bridge"
-        e_ssh, _ = validate_config_doc(tier_doc)
+        e_ssh, _ = validate_config_doc(ssh_doc)
         self.assertTrue(any("ssh_bridge.host" in e for e in e_ssh))
 
-    def test_init_apply_dry_run_idempotency_and_opencode_output(self):
+    def test_init_apply_dry_run_and_idempotency(self):
         init_res = init_config_workspace(self.paths)
         self.assertEqual(init_res["config_action"], "created")
         self.assertEqual(init_res["secrets_action"], "created")
@@ -166,7 +167,8 @@ accounts:
         init_res3 = init_config_workspace(self.paths, force=True)
         self.assertEqual(init_res3["config_action"], "overwritten")
         self.assertEqual(init_res3["secrets_action"], "exists")
-        self.assertIn("keep", json.load(open(self.paths.secrets_file, encoding="utf-8"))["accounts"])
+        with open(self.paths.secrets_file, encoding="utf-8") as f:
+            self.assertIn("keep", json.load(f)["accounts"])
 
         # dry-run writes nothing
         dry = apply_config_file(init_res["config_path"], self.paths, dry_run=True, offline=True)
@@ -174,17 +176,10 @@ accounts:
         self.assertFalse(os.path.isfile(self.paths.config_file))
         self.assertFalse(os.path.isdir(os.path.join(self.paths.accounts_dir, "my-tech-account")))
 
-        # apply --offline creates account, compiles opencode-mcp.json, passes doctor
+        # apply --offline creates account and passes doctor
         r_apply = self._run_cli(["apply", "--offline"])
         self.assertEqual(r_apply.returncode, 0, r_apply.stderr + r_apply.stdout)
         self.assertIn("结论：检查通过", r_apply.stdout)
-
-        opencode_path = os.path.join(self.paths.workflows_dir, "clients", "opencode-mcp.json")
-        self.assertTrue(os.path.isfile(opencode_path))
-        oc = json.load(open(opencode_path, encoding="utf-8"))
-        self.assertEqual(oc["mcp"]["wechat-ops-my-tech-account"]["type"], "local")
-        self.assertIsInstance(oc["mcp"]["wechat-ops-my-tech-account"]["command"], list)
-        self.assertIn("WECHAT_OPS_HOME", oc["mcp"]["wechat-ops-my-tech-account"]["environment"])
 
         # Re-apply preserves logs and style_overrides
         daily_log = os.path.join(self.paths.accounts_dir, "my-tech-account", "logs", "daily_log.md")
@@ -196,8 +191,10 @@ accounts:
 
         r_reapply = self._run_cli(["apply", "--offline"])
         self.assertEqual(r_reapply.returncode, 0, r_reapply.stderr + r_reapply.stdout)
-        self.assertIn("KEEP_THIS_LOG_LINE", open(daily_log, encoding="utf-8").read())
-        self.assertIn("KEEP_THIS_STYLE_LINE", open(ov_path, encoding="utf-8").read())
+        with open(daily_log, encoding="utf-8") as f:
+            self.assertIn("KEEP_THIS_LOG_LINE", f.read())
+        with open(ov_path, encoding="utf-8") as f:
+            self.assertIn("KEEP_THIS_STYLE_LINE", f.read())
 
     def test_placeholder_secret_rejected_and_set_secret_works(self):
         self._run_cli(["init"])
@@ -217,20 +214,14 @@ accounts:
         self.assertEqual(creds["appid"], "wx987654321")
         self.assertEqual(creds["secret"], "real_secret_value_abc")
 
-    def test_setup_alias_is_non_interactive(self):
-        home2 = os.path.join(self.tmp, "setup_home")
-        r_setup = self._run_cli(["setup"], home_dir=home2, stdin_text="")
-        self.assertEqual(r_setup.returncode, 0, r_setup.stderr + r_setup.stdout)
-        self.assertIn("脱敏配置模板", r_setup.stdout)
-        self.assertTrue(os.path.isfile(os.path.join(home2, "wechat-ops.yaml")))
-
     def test_docs_links_and_no_em_dash(self):
         md_files = [os.path.join(ROOT_DIR, "README.md")]
-        docs_dir = os.path.join(ROOT_DIR, "docs")
-        for dirpath, _, filenames in os.walk(docs_dir):
-            for fn in filenames:
-                if fn.endswith(".md"):
-                    md_files.append(os.path.join(dirpath, fn))
+        for sub in ("docs", "pipelines"):
+            base_dir = os.path.join(ROOT_DIR, sub)
+            for dirpath, _, filenames in os.walk(base_dir):
+                for fn in filenames:
+                    if fn.endswith(".md"):
+                        md_files.append(os.path.join(dirpath, fn))
 
         link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
         for path in md_files:

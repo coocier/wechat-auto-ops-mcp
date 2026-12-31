@@ -1,4 +1,4 @@
-"""Local Outbox store for L0 local_export and L1 40164 IP-whitelist fallback (stdlib only)."""
+"""Local Outbox store for local_export bundles and direct-mode 40164 IP-whitelist fallback (stdlib only)."""
 import json
 import os
 import re
@@ -119,14 +119,16 @@ class OutboxStore:
         meta_path = os.path.join(job_dir, "job.json")
         if not os.path.isfile(meta_path):
             raise ValueError(f"找不到暂存任务 {account_id}/{job_id}")
-        rec = json.load(open(meta_path, encoding="utf-8"))
+        with open(meta_path, encoding="utf-8") as f:
+            rec = json.load(f)
         rec["bundle_dir"] = job_dir
         return rec
 
     def update_job(self, account_id, job_id, **fields):
         job_dir = self._job_dir(account_id, job_id)
         meta_path = os.path.join(job_dir, "job.json")
-        rec = json.load(open(meta_path, encoding="utf-8"))
+        with open(meta_path, encoding="utf-8") as f:
+            rec = json.load(f)
         rec.update(fields)
         rec["updated_at"] = now_str()
         with open(meta_path, "w", encoding="utf-8") as f:
@@ -149,7 +151,8 @@ class OutboxStore:
                 if not os.path.isfile(meta_path):
                     continue
                 try:
-                    rec = json.load(open(meta_path, encoding="utf-8"))
+                    with open(meta_path, encoding="utf-8") as f:
+                        rec = json.load(f)
                 except Exception:
                     continue
                 if status and rec.get("status") != status:

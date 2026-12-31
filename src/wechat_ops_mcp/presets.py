@@ -14,7 +14,8 @@ def list_presets():
             continue
         path = os.path.join(BUILTIN_PRESETS_DIR, fn)
         try:
-            data = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
         except Exception:
             continue
         if isinstance(data, dict) and data.get("id"):
@@ -28,7 +29,8 @@ def get_preset(preset_id):
     if not os.path.isfile(path):
         available = [p.get("id") for p in list_presets()]
         raise ValueError(f"未知行业预设包 {preset_id!r}，可选: {', '.join(available)}")
-    return json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def render_sources_table(sources):

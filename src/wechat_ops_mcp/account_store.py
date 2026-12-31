@@ -84,7 +84,8 @@ def validate_account_dir(account_dir, account_id):
     profile_path = os.path.join(account_dir, "profile.md")
     meta = {}
     if os.path.isfile(profile_path):
-        raw = open(profile_path, encoding="utf-8", errors="replace").read()
+        with open(profile_path, encoding="utf-8", errors="replace") as f:
+            raw = f.read()
         try:
             meta, _ = parse_frontmatter(raw)
         except Exception as exc:
@@ -252,7 +253,8 @@ class AccountStore:
         path = self._safe_ops_path("accounts", aid, "profile.md")
         if not os.path.isfile(path):
             raise ValueError(f"账号不存在或缺少 profile.md: {aid}")
-        raw = open(path, encoding="utf-8", errors="replace").read()
+        with open(path, encoding="utf-8", errors="replace") as f:
+            raw = f.read()
         meta, body = parse_frontmatter(raw)
         declared = meta.get("account_id")
         if declared is not None and str(declared).strip() != aid:
@@ -266,7 +268,6 @@ class AccountStore:
         meta.setdefault("image_policy", "host_native")
         meta.setdefault("deai_skills", [os.path.splitext(fn)[0] for fn in ALL_DEAI_FILES])
         meta.setdefault("focus_regions", [])
-        meta.setdefault("workflow_targets", [])
         meta.setdefault("collections", [])
         return meta, body, raw
 
@@ -314,7 +315,8 @@ class AccountStore:
         path = self._safe_ops_path("accounts", aid, rel_path)
         if not os.path.isfile(path):
             return f"（账号 {aid} 的文件 {rel_path} 尚未创建）"
-        return open(path, encoding="utf-8", errors="replace").read()
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
 
     def write_account_file(self, account_id, rel_path, content):
         aid = validate_account_id(account_id)
@@ -354,10 +356,12 @@ class AccountStore:
         """Layer 2 user global override wins over Layer 1 built-in shared asset."""
         override_path = self._safe_under(self.shared_overrides_dir, rel_path)
         if os.path.isfile(override_path):
-            return open(override_path, encoding="utf-8", errors="replace").read(), "global_override"
+            with open(override_path, encoding="utf-8", errors="replace") as f:
+                return f.read(), "global_override"
         builtin_path = self._safe_under(BUILTIN_SHARED_DIR, rel_path)
         if os.path.isfile(builtin_path):
-            return open(builtin_path, encoding="utf-8", errors="replace").read(), "builtin"
+            with open(builtin_path, encoding="utf-8", errors="replace") as f:
+                return f.read(), "builtin"
         raise ValueError(f"共享文件不存在: {rel_path}")
 
     def read_shared_skill(self, skill_name):
@@ -395,11 +399,11 @@ class AccountStore:
             raise ValueError(f"未知技能: {target_skill}")
         base_text, base_source = self.read_shared_file(rel)
         overrides_path = self._safe_ops_path("accounts", aid, "style_overrides.md")
-        overrides_text = (
-            open(overrides_path, encoding="utf-8", errors="replace").read()
-            if os.path.isfile(overrides_path)
-            else "（暂无单号 style_overrides.md）"
-        )
+        if os.path.isfile(overrides_path):
+            with open(overrides_path, encoding="utf-8", errors="replace") as f:
+                overrides_text = f.read()
+        else:
+            overrides_text = "（暂无单号 style_overrides.md）"
         hard_params = {
             "account_id": aid,
             "name": meta.get("name", aid),
@@ -492,12 +496,6 @@ class AccountStore:
         collections = config.get("collections", prev_meta.get("collections", []))
         if isinstance(collections, str):
             collections = [c.strip() for c in collections.split(",") if c.strip()]
-        workflow_targets = config.get(
-            "workflow_targets",
-            prev_meta.get("workflow_targets", self.paths.load_global_config().get("host_archetypes", ["muse"])),
-        )
-        if isinstance(workflow_targets, str):
-            workflow_targets = [w.strip() for w in workflow_targets.split(",") if w.strip()]
 
         description = str(
             config.get("description")
@@ -537,7 +535,6 @@ class AccountStore:
             "image_policy": image_policy,
             "deai_skills": deai_skills,
             "focus_regions": focus_regions,
-            "workflow_targets": workflow_targets,
             "tietu": tietu_defaults,
             "article": article_defaults,
             "collections": collections,
@@ -566,7 +563,6 @@ class AccountStore:
             "image_policy": image_policy,
             "deai_skills": "[" + ", ".join(deai_skills) + "]",
             "focus_regions": "[" + ", ".join(focus_regions) + "]",
-            "workflow_targets": "[" + ", ".join(workflow_targets) + "]",
             "tietu_title_max_len": tietu_defaults["title_max_len"],
             "tietu_content_min_len": tietu_defaults["content_min_len"],
             "tietu_content_max_len": tietu_defaults["content_max_len"],
@@ -581,7 +577,8 @@ class AccountStore:
         }
 
         # Render profile.md with canonical frontmatter serializer
-        profile_tpl = open(os.path.join(tpl_dir, "profile.md"), encoding="utf-8").read()
+        with open(os.path.join(tpl_dir, "profile.md"), encoding="utf-8") as f:
+            profile_tpl = f.read()
         _, profile_body = parse_frontmatter(profile_tpl)
         profile_md = dump_frontmatter(meta, _render_tpl(profile_body, mapping))
         self.write_account_file(aid, "profile.md", profile_md)
@@ -589,19 +586,22 @@ class AccountStore:
         # Render manual.md (update if new or explicitly requested)
         manual_path = os.path.join(target_dir, "manual.md")
         if not os.path.isfile(manual_path) or config.get("overwrite_manual", False):
-            manual_tpl = open(os.path.join(tpl_dir, "manual.md"), encoding="utf-8").read()
+            with open(os.path.join(tpl_dir, "manual.md"), encoding="utf-8") as f:
+                manual_tpl = f.read()
             self.write_account_file(aid, "manual.md", _render_tpl(manual_tpl, mapping))
 
         # Render sources.md (update if new or sources explicitly supplied)
         sources_path = os.path.join(target_dir, "sources.md")
         if not os.path.isfile(sources_path) or config.get("sources") is not None:
-            sources_tpl = open(os.path.join(tpl_dir, "sources.md"), encoding="utf-8").read()
+            with open(os.path.join(tpl_dir, "sources.md"), encoding="utf-8") as f:
+                sources_tpl = f.read()
             self.write_account_file(aid, "sources.md", _render_tpl(sources_tpl, mapping))
 
         # Render style_overrides.md only if absent (preserve user customizations)
         overrides_path = os.path.join(target_dir, "style_overrides.md")
         if not os.path.isfile(overrides_path):
-            ov_tpl = open(os.path.join(tpl_dir, "style_overrides.md"), encoding="utf-8").read()
+            with open(os.path.join(tpl_dir, "style_overrides.md"), encoding="utf-8") as f:
+                ov_tpl = f.read()
             ov_rendered = _render_tpl(ov_tpl, mapping)
             hint = preset.get("cover_style_hint")
             if hint:
@@ -646,7 +646,7 @@ class AccountStore:
                 ok = False
         return ok, global_errors, per_account
 
-    def build_run_instructions(self, account_id, shift=None, host_archetype=None):
+    def build_run_instructions(self, account_id, shift=None):
         meta, _, _ = self.get_account_profile(account_id)
         aid = meta["account_id"]
         name = meta.get("name", aid)
@@ -670,30 +670,22 @@ class AccountStore:
             run_desc = "节奏：按需触发模式"
 
         if image_policy == "manual_photo":
-            img_line = "图片通道：优先使用人工实拍/自有图库素材（通过 `https://` 或本地路径传入），无素材时写入 `append_pending`。"
-        elif host_archetype == "muse":
+            img_line = "图片通道：优先使用人工实拍/自有图库素材（通过 `file://` 或 `https://` 传入），无素材时写入 `append_pending`。"
+        elif image_policy == "server_generate":
             img_line = (
-                "图片通道（Muse 云主机）：若通过 `--stdio` 直接安装在 Muse 云主机内，使用宿主内置生图并直接传入云主机磁盘路径（`file://` 或绝对路径，零 Base64 膨胀）；"
-                "若经远程 HTTP 端点连接，优先传 `https://` 直链或调用 `generate_image`（`asset://`）。"
+                "图片通道：调用服务端 `generate_image` 获取 `asset://...` 短句柄，"
+                "再将 `asset://...` 传入推送工具，避免大图序列化进对话上下文。"
             )
-        elif host_archetype == "computer_use":
+        elif image_policy == "local_file":
             img_line = (
-                "图片通道（Gemini Computer Use / 本机授权）：无需公网 HTTPS 域名。"
-                "可直接挂载本地 `--stdio` MCP，或直接调用一行确定性 CLI（`wechat-ops push-tietu` / `wechat-ops push-article`），"
-                "传入本机磁盘绝对路径（`--image /abs/path/cover.png` 或 `file:///...`），像素 0 字节经过大模型上下文，零 Base64 膨胀。"
-            )
-        elif host_archetype in ("gemini", "cloud_remote") or (not host_archetype and image_policy == "server_generate"):
-            img_line = (
-                "图片通道（纯云端隔离沙盒，防 Base64 超限）：调用服务端 `generate_image` 获取 `asset://...` 短句柄，"
-                "再将 `asset://...` 传入推送工具；禁止把大图序列化成 Base64 塞进对话参数。"
-            )
-        elif host_archetype == "local_agent" or (not host_archetype and image_policy == "local_file"):
-            img_line = (
-                "图片通道（本地 `--stdio`）：直接传入本地磁盘图片绝对路径或 `file:///...`，"
-                "像素数据不经大模型上下文；如切换至远程 HTTP 端点，改用 `asset://` 或 `https://`。"
+                "图片通道：直接传入本地磁盘图片绝对路径或 `file:///...`，"
+                "像素数据不经大模型上下文。"
             )
         else:
-            img_line = "图片通道：使用宿主内置生图能力生成封面，优先传 `https://` 图片直链或由宿主透传；遇长度限制立即改用 `generate_image`（`asset://`）。"
+            img_line = (
+                "图片通道：使用宿主内置生图能力生成封面，优先传本地磁盘路径（`file://`）或 `https://` 图片直链；"
+                "如无本地生图能力可切换 `generate_image`（`asset://`）。"
+            )
 
         mode_tools = []
         if "tietu" in modes:
@@ -719,7 +711,7 @@ class AccountStore:
 3. 三段复盘：基于 `analysis_log.md` 最新快照做复盘（无快照注明「尚无快照」，绝不编造数据）。
 4. 选题筛选：按 `sources.md` 与三条门槛筛选，每篇写清「读者看完能带走什么」。
 5. 创作与质检：遵守硬参数与 `style_overrides.md` 软品味，过已启用的去 AI 味规范与事实核对。
-6. 配图与推送：按上述图片通道准备图片并调用对应推送工具（{tool_summary}），逐篇核对返回的公众号名称、`account_id` 与 `media_id`（或 L0/L1 返回的 `outbox job_id`）。结果不确定时禁止盲目重试，先用 `list_wechat_drafts` 只读核实。
+6. 配图与推送：按上述图片通道准备图片并调用对应推送工具（{tool_summary}），逐篇核对返回的公众号名称、`account_id` 与 `media_id`（或 `local_export` / `40164` 暂存返回的 `outbox job_id`）。结果不确定时禁止盲目重试，先用 `list_wechat_drafts` 只读核实。
 7. 追加留痕：调用 `append_daily_log`、`append_analysis_log`、`append_topic_pool`（必要时 `append_pending`）。
 8. 中文汇报：复盘摘要、本批产出（标题/形态/信源/`media_id`或`job_id`）、待用户手动事项（审稿、标签标蓝、AI声明、合集、手动发表或 IP 加白后补推）与下一轮观察变量。
 

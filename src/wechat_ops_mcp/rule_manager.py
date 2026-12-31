@@ -116,7 +116,6 @@ class RuleManager:
                 "deai_skills",
                 "focus_regions",
                 "collections",
-                "workflow_targets",
                 "tietu",
                 "article",
                 "shifts",

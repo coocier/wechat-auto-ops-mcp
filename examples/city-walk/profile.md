@@ -13,7 +13,6 @@ shifts: {}
 image_policy: manual_photo
 deai_skills: [humanizer-zh, shuorenhua]
 focus_regions: [你的目标城市]
-workflow_targets: [muse, local_agent]
 tietu:
   title_max_len: 20
   content_min_len: 50

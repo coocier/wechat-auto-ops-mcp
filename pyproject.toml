@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wechat-auto-ops-mcp"
 version = "1.0.0"
-description = "Open-source multi-account WeChat Official Account operations & draft-only MCP server with declarative config template, L0-L3 deployment ladder, unified ImageRef, and 3-layer rule iteration."
+description = "Core stdio MCP server for multi-account WeChat Official Account draft operations, paired with a Muse-only automation pipeline."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.9"

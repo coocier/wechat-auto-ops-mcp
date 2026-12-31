@@ -1,50 +1,35 @@
-"""Multi-account WeChat Ops MCP Server (Streamable HTTP + OAuth 2.1 + --stdio).
+"""Multi-account WeChat Ops Core MCP Server (stdio JSON-RPC).
 
 Features:
 - 0-account cold start with dynamic onboarding instructions
-- Locked single-account endpoint: POST /mcp/<account_id>
-- Full Transfer-Encoding: chunked POST decoder (Gemini Custom MCP Connector safe)
-- Unified ImageRef (asset://, https://, file:// stdio-only, base64 with Shift-Left hint)
-- Optional OAuth-password-gated /setup/secrets form (zero secrets in AI chat)
+- Optional single-account session lock (--account <account_id>)
+- Unified ImageRef (file:// / local path, asset://, https://, base64)
+- Server-side generate_image returning short asset:// handles
 - MCP_READONLY_CONFIG=1 switch to lock config/rule mutation tools
 """
 import argparse
-import base64
-import hashlib
-import hmac
-import html
 import json
 import os
-import secrets
 import sys
-import threading
-import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlparse
 
 from . import __version__
 from .account_store import AccountStore, validate_account_id
 from .image_gen import AssetStore, ImageGenerator
 from .outbox import OutboxStore
-from .paths import VALID_HOST_ARCHETYPES, WorkspacePaths, now_str
+from .paths import WorkspacePaths, now_str
 from .presets import list_presets
 from .rule_manager import RuleManager
 from .wechat_client import WeChatClient
-from .workflow_compiler import compile_workflows
-
-LOCK = threading.Lock()
-FAIL = {}  # ip -> [count, until]
-CODES = {}  # code -> dict
 
 ACCOUNT_ID_PROP = {
     "type": "string",
-    "description": "公众号 account_id（可通过 list_accounts 查看；若通过 /mcp/<account_id> 锁死端点连接则可省略，传入其他账号会被硬拦截）",
+    "description": "公众号 account_id（可通过 list_accounts 查看；若通过 --account 锁定会话则可省略，传入其他账号会被硬拦截）",
 }
 
 # (name, description, properties, required_fields, scope)
 TOOL_SPECS = [
     ("list_accounts", "列出所有已配置公众号（0 账号冷启动时返回 unconfigured 引导信息）", {}, [], "global"),
-    ("onboarding_status", "查看全局初始化状态：已配账号、凭证就绪情况、部署档位与下一步引导", {}, [], "global"),
+    ("onboarding_status", "查看全局初始化状态：已配账号、凭证就绪情况、出口模式与下一步引导", {}, [], "global"),
     ("list_domain_presets", "列出内置行业预设包（科技/出行/通用），含推荐人设、红线与信源池", {}, [], "global"),
     (
         "get_shared_skill",
@@ -62,7 +47,7 @@ TOOL_SPECS = [
     ),
     (
         "generate_image",
-        "服务端生成图片并返回短句柄 asset://<id>（纯云端沙盒推荐，像素 0 字节经过大模型上下文）",
+        "服务端生成图片并返回短句柄 asset://<id>（像素 0 字节经过大模型上下文）",
         {
             "prompt": {"type": "string", "description": "完整生图提示词"},
             "size": {"type": "string", "description": "尺寸，如 1024x1536（3:4 竖版）或 1024x1024"},
@@ -72,22 +57,8 @@ TOOL_SPECS = [
         "global",
     ),
     (
-        "compile_automation_workflows",
-        "根据全部已建档账号编译各宿主原型（muse/computer_use/local_agent/cloud_remote/gemini）的自动化发布流产物",
-        {
-            "base_url": {"type": "string", "description": "可选：远程 MCP 对外 HTTPS 域名"},
-            "archetypes": {
-                "type": "array",
-                "items": {"type": "string", "enum": list(VALID_HOST_ARCHETYPES)},
-                "description": "可选：目标宿主原型列表",
-            },
-        },
-        [],
-        "global",
-    ),
-    (
         "list_outbox",
-        "查看本地 Outbox 暂存/导出任务列表（L0 local_export 或 L1 40164 pending_ip）",
+        "查看本地 Outbox 暂存/导出任务列表（local_export 或 direct 40164 pending_ip）",
         {
             "account_id": {"type": "string", "description": "可选：按账号过滤"},
             "status": {"type": "string", "description": "可选：exported/pending_ip/failed/pushed"},
@@ -144,7 +115,6 @@ TOOL_SPECS = [
         "动态生成指定公众号的完整执行指令",
         {
             "shift": {"type": "string", "description": "班次键名（仅 shifts 模式生效）"},
-            "host_archetype": {"type": "string", "enum": list(VALID_HOST_ARCHETYPES)},
         },
         [],
         "account",
@@ -159,12 +129,12 @@ TOOL_SPECS = [
     ),
     (
         "push_wechat_tietu",
-        "推送贴图（newspic）到指定公众号草稿箱（只建草稿绝不发表；L0 自动导出成品包，L1 遇 40164 自动暂存 Outbox）。图片支持 asset://、https://、本地路径（仅 --stdio）与 base64。",
+        "推送贴图（newspic）到指定公众号草稿箱（只建草稿绝不发表；local_export 自动导出成品包，direct 遇 40164 自动暂存 Outbox）。图片支持本地路径/file://、asset://、https:// 与 base64。",
         {
             "title": {"type": "string"},
             "content": {"type": "string"},
             "author": {"type": "string"},
-            "image_base64": {"type": "string", "description": "单图引用（asset:// / https:// / 本地路径 / base64）"},
+            "image_base64": {"type": "string", "description": "单图引用（file:// / asset:// / https:// / base64）"},
             "images": {"type": "array", "items": {"type": "string"}, "description": "多图引用数组"},
             "export_only": {"type": "boolean", "description": "可选：强制仅导出本地成品包"},
         },
@@ -173,14 +143,14 @@ TOOL_SPECS = [
     ),
     (
         "push_wechat_article",
-        "推送长图文（news）到指定公众号草稿箱（只建草稿绝不发表；L0 自动导出成品包，L1 遇 40164 自动暂存 Outbox）。",
+        "推送长图文（news）到指定公众号草稿箱（只建草稿绝不发表；local_export 自动导出成品包，direct 遇 40164 自动暂存 Outbox）。",
         {
             "title": {"type": "string"},
             "author": {"type": "string"},
             "digest": {"type": "string"},
             "content_html": {"type": "string"},
             "images": {"type": "array", "items": {"type": "string"}},
-            "cover_base64": {"type": "string", "description": "封面图引用（asset:// / https:// / 本地路径 / base64）"},
+            "cover_base64": {"type": "string", "description": "封面图引用（file:// / asset:// / https:// / base64）"},
             "content_source_url": {"type": "string"},
             "export_only": {"type": "boolean"},
         },
@@ -234,40 +204,7 @@ MUTATING_CONFIG_TOOLS = {
     "upsert_account_config",
     "apply_rule_update",
     "rollback_rule_update",
-    "compile_automation_workflows",
 }
-
-
-class AuthState:
-    def __init__(self, paths):
-        self.paths = paths
-        self.lock = threading.Lock()
-        self.fail = {}
-        self.codes = {}
-
-    def load_state(self):
-        try:
-            return json.load(open(self.paths.state_file, encoding="utf-8"))
-        except Exception:
-            return {"clients": {}, "tokens": {}, "refresh": {}}
-
-    def save_state(self, st):
-        os.makedirs(self.paths.state_dir, exist_ok=True)
-        tmp = self.paths.state_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(st, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.paths.state_file)
-
-    def get_password(self):
-        os.makedirs(self.paths.state_dir, exist_ok=True)
-        if os.path.isfile(self.paths.password_file):
-            return open(self.paths.password_file, encoding="utf-8").read().strip()
-        pw = secrets.token_urlsafe(18)
-        with open(self.paths.password_file, "w", encoding="utf-8") as f:
-            f.write(pw + "\n")
-        os.chmod(self.paths.password_file, 0o600)
-        return pw
 
 
 class MCPDispatcher:
@@ -298,7 +235,7 @@ class MCPDispatcher:
             if scope == "account":
                 aid_prop = dict(ACCOUNT_ID_PROP)
                 if bound_account:
-                    aid_prop["description"] = f"当前端点已锁定为 {bound_account}（可省略；传入其他账号将被拒绝）"
+                    aid_prop["description"] = f"当前会话已锁定为 {bound_account}（可省略；传入其他账号将被拒绝）"
                 props["account_id"] = aid_prop
                 if bound_account is None and "account_id" not in req:
                     req.insert(0, "account_id")
@@ -308,7 +245,7 @@ class MCPDispatcher:
             tools.append({"name": name, "description": desc, "inputSchema": schema})
         return tools
 
-    def _call_tool(self, name, args, bound_account=None, allow_local_files=False):
+    def _call_tool(self, name, args, bound_account=None, allow_local_files=True):
         args = args if isinstance(args, dict) else {}
         if name in MUTATING_CONFIG_TOOLS:
             self._check_writable(name)
@@ -354,15 +291,13 @@ class MCPDispatcher:
             return json.dumps(
                 {
                     "status": "unconfigured" if not accounts else "configured",
-                    "infra_tier": gcfg.get("infra_tier", "L1_local_direct"),
-                    "host_archetypes": gcfg.get("host_archetypes", ["muse"]),
+                    "delivery_mode": gcfg.get("delivery_mode", "local_export"),
                     "image_gen_enabled": bool((gcfg.get("image_gen") or {}).get("enabled")),
                     "readonly_config": self.readonly_config,
                     "home_dir": self.paths.home_dir,
                     "config_template_path": os.path.join(self.paths.home_dir, "wechat-ops.yaml"),
                     "config_template_exists": os.path.isfile(os.path.join(self.paths.home_dir, "wechat-ops.yaml")),
                     "accounts": summary,
-                    "workflows_compiled": os.path.isfile(os.path.join(self.paths.workflows_dir, "SUMMARY.md")),
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -404,7 +339,7 @@ class MCPDispatcher:
 
         if name == "upsert_account_config":
             if bound_account and args.get("account_id") and args.get("account_id") != bound_account:
-                raise ValueError(f"跨账号拦截：当前端点已锁定 {bound_account}")
+                raise ValueError(f"跨账号拦截：当前会话已锁定 {bound_account}")
             res = self.store.upsert_account_config(args)
             return json.dumps(
                 {
@@ -412,20 +347,11 @@ class MCPDispatcher:
                     "action": res["action"],
                     "path": res["path"],
                     "note": "档案已保存并校验通过。凭证 AppSecret 切勿发在对话中，请运行 `wechat-ops set-secret --account "
-                    f"{res['account_id']}` 或使用带口令的 `/setup/secrets` 录入。",
+                    f"{res['account_id']}` 安全录入至 0600 本地文件。",
                 },
                 ensure_ascii=False,
                 indent=2,
             )
-
-        if name == "compile_automation_workflows":
-            res = compile_workflows(
-                self.store,
-                self.paths,
-                base_url=args.get("base_url"),
-                archetypes=args.get("archetypes"),
-            )
-            return json.dumps(res, ensure_ascii=False, indent=2)
 
         if name == "list_outbox":
             aid_filter = args.get("account_id") or bound_account
@@ -466,7 +392,7 @@ class MCPDispatcher:
         if name == "append_pending":
             return self.store.append_account_log(aid, "pending.md", args.get("text", ""))
         if name == "get_run_instructions":
-            return self.store.build_run_instructions(aid, args.get("shift"), args.get("host_archetype"))
+            return self.store.build_run_instructions(aid, args.get("shift"))
         if name == "get_status":
             meta = self.store.get_account_meta(aid)
             cred_ok = self.wx_client.has_credentials(aid)
@@ -477,7 +403,7 @@ class MCPDispatcher:
                 f"当前时间（北京时间）：{now_str()}\n"
                 f"账号：{meta.get('name', aid)}（{aid}）\n"
                 f"允许形态：{', '.join(meta.get('content_modes', []))}\n"
-                f"部署档位：{self.paths.load_global_config().get('infra_tier', 'L1_local_direct')}\n"
+                f"出口模式：{self.paths.load_global_config().get('delivery_mode', 'local_export')}\n"
                 f"生图策略：{meta.get('image_policy', 'host_native')}\n"
                 f"凭证就绪：{'是' if cred_ok else '否'}\n"
                 f"待补推 Outbox (pending_ip)：{pending_ip} 篇\n"
@@ -611,7 +537,7 @@ class MCPDispatcher:
                 prompts.append({"name": f"run:{aid}", "description": f"{label} - 执行运营班次"})
         return prompts
 
-    def handle_rpc(self, req, bound_account=None, allow_local_files=False):
+    def handle_rpc(self, req, bound_account=None, allow_local_files=True):
         if not isinstance(req, dict):
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
         method = req.get("method", "")
@@ -631,10 +557,10 @@ class MCPDispatcher:
             if not self.store.list_accounts():
                 scope_tip = (
                     "当前为 0 账号冷启动状态：推荐先引导用户运行 `wechat-ops init` 编辑 `wechat-ops.yaml` 后执行 `wechat-ops apply`；"
-                    "若用户希望在对话中起草，可先调用 list_domain_presets 再调用 upsert_account_config 与 compile_automation_workflows。"
+                    "若用户希望在对话中起草，可先调用 list_domain_presets 再调用 upsert_account_config。"
                 )
             elif bound_account:
-                scope_tip = f"当前端点已锁定公众号 {bound_account}。"
+                scope_tip = f"当前会话已锁定公众号 {bound_account}。"
             else:
                 scope_tip = "先调用 list_accounts 确认目标公众号 account_id。"
             return result(
@@ -647,7 +573,7 @@ class MCPDispatcher:
                     },
                     "serverInfo": {"name": "wechat-auto-ops", "version": __version__},
                     "instructions": (
-                        f"多公众号通用运营 MCP 服务。{scope_tip}"
+                        f"多公众号通用运营核心 MCP 服务。{scope_tip}"
                         "先读生效规则与运营手册，只建草稿绝不发表或删除；绝不在对话中索取 AppSecret 或 API Key。"
                     ),
                 }
@@ -708,441 +634,6 @@ class MCPDispatcher:
         return error(-32601, f"method not found: {method}")
 
 
-def _extract_mcp_bound(path):
-    if path == "/mcp":
-        return True, None
-    if path.startswith("/mcp/"):
-        raw_id = path[len("/mcp/") :]
-        if "/" in raw_id or not raw_id:
-            return False, None
-        return True, raw_id
-    return False, None
-
-
-def create_http_server(host="127.0.0.1", port=18787, base_url=None, paths=None, dispatcher=None, auth=None):
-    ws = paths or WorkspacePaths()
-    disp = dispatcher or MCPDispatcher(paths=ws)
-    auth_state = auth or AuthState(ws)
-    auth_state.get_password()
-    base = (base_url or os.environ.get("MCP_BASE_URL") or f"http://{host}:{port}").rstrip("/")
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, fmt, *a):
-            sys.stderr.write("%s %s\n" % (self.address_string(), fmt % a))
-
-        def send_rpc(self, obj, extra=None):
-            accept = self.headers.get("Accept") or ""
-            payload = json.dumps(obj, ensure_ascii=False)
-            if "text/event-stream" in accept:
-                body = f"event: message\ndata: {payload}\n\n".encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("X-Accel-Buffering", "no")
-            else:
-                body = payload.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            for k, v in (extra or {}).items():
-                self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
-            self.wfile.flush()
-
-        def send_json(self, code, obj, extra=None):
-            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            for k, v in (extra or {}).items():
-                self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
-
-        def send_html(self, code, content):
-            body = content.encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def body(self):
-            max_bytes = 60 * 1024 * 1024
-            te = (self.headers.get("Transfer-Encoding") or "").lower()
-            if "chunked" in te:
-                chunks = []
-                total = 0
-                while True:
-                    size_line = self.rfile.readline(65536)
-                    if not size_line:
-                        raise ValueError("truncated chunked body")
-                    size_str = size_line.split(b";", 1)[0].strip()
-                    if not size_str:
-                        raise ValueError("empty chunk size")
-                    try:
-                        chunk_len = int(size_str, 16)
-                    except ValueError:
-                        raise ValueError("invalid chunk size")
-                    if chunk_len < 0:
-                        raise ValueError("negative chunk size")
-                    if chunk_len == 0:
-                        while True:
-                            trailer = self.rfile.readline(65536)
-                            if trailer in (b"", b"\r\n", b"\n"):
-                                break
-                        break
-                    total += chunk_len
-                    if total > max_bytes:
-                        raise ValueError("request body too large")
-                    data = self.rfile.read(chunk_len)
-                    if len(data) != chunk_len:
-                        raise ValueError("truncated chunk data")
-                    chunks.append(data)
-                    crlf = self.rfile.readline(4)
-                    if crlf not in (b"\r\n", b"\n"):
-                        raise ValueError("missing chunk terminator")
-                return b"".join(chunks)
-
-            raw_len = self.headers.get("Content-Length")
-            if not raw_len:
-                return b""
-            try:
-                n = int(raw_len)
-            except ValueError:
-                raise ValueError("invalid Content-Length")
-            if n < 0 or n > max_bytes:
-                raise ValueError("invalid Content-Length")
-            return self.rfile.read(n) if n else b""
-
-        def authed(self):
-            h = self.headers.get("Authorization") or ""
-            if not h.startswith("Bearer "):
-                return False
-            th = hashlib.sha256(h[7:].strip().encode()).hexdigest()
-            with auth_state.lock:
-                st = auth_state.load_state()
-                exp = st["tokens"].get(th)
-            return bool(exp and exp > time.time())
-
-        def unauthorized(self, resource_path="/.well-known/oauth-protected-resource"):
-            self.send_json(
-                401,
-                {"error": "unauthorized"},
-                {"WWW-Authenticate": f'Bearer resource_metadata="{base}{resource_path}"'},
-            )
-
-        def authorize_page(self, q, err):
-            fields = "".join(
-                f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">'
-                for k, v in q.items()
-            )
-            page = f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WeChat Ops MCP 授权</title></head>
-<body style="font-family:sans-serif;max-width:420px;margin:60px auto;padding:0 16px">
-<h2>WeChat Ops MCP</h2>
-<p>有应用请求连接你的多公众号运营服务。输入授权口令确认。</p>
-{f'<p style="color:red">{html.escape(err)}</p>' if err else ''}
-<form method="post" action="/authorize">{fields}
-<input type="password" name="password" placeholder="授权口令" autofocus style="width:100%;padding:10px;font-size:16px;box-sizing:border-box">
-<button style="width:100%;padding:12px;margin-top:12px;font-size:16px">授权连接</button>
-</form></body></html>"""
-            self.send_html(200, page)
-
-        def secrets_page(self, msg="", err=""):
-            accounts = disp.store.list_accounts()
-            options = "".join(
-                f'<option value="{html.escape(a["account_id"])}">{html.escape(a.get("name", a["account_id"]))} ({html.escape(a["account_id"])})</option>'
-                for a in accounts
-            )
-            page = f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>安全凭证录入</title></head>
-<body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:0 16px">
-<h2>安全凭证录入（0600 本地存储）</h2>
-<p>密钥直接写入本地/服务器 0600 权限文件，绝不经过大模型上下文。</p>
-{f'<p style="color:green">{html.escape(msg)}</p>' if msg else ''}
-{f'<p style="color:red">{html.escape(err)}</p>' if err else ''}
-<form method="post" action="/setup/secrets">
-<label>授权口令（必填）</label><br>
-<input type="password" name="password" required style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">
-<label>公众号 account_id</label><br>
-{f'<select name="account_id" style="width:100%;padding:8px;margin:6px 0 12px">{options}</select>' if options else '<input name="account_id" placeholder="demo-account" style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">'}
-<label>WeChat AppID</label><br>
-<input name="appid" placeholder="wx..." style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">
-<label>WeChat AppSecret（留空则不更新）</label><br>
-<input type="password" name="secret" style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">
-<hr>
-<label>可选：生图 Provider 名称（需与 config.json 一致）</label><br>
-<input name="image_provider" placeholder="例如 openai 或 gemini" style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">
-<label>可选：生图 API Key</label><br>
-<input type="password" name="image_api_key" style="width:100%;padding:8px;margin:6px 0 12px;box-sizing:border-box">
-<button style="width:100%;padding:12px;font-size:16px">安全保存凭证</button>
-</form></body></html>"""
-            self.send_html(200, page)
-
-        def do_GET(self):
-            u = urlparse(self.path)
-            p = u.path.rstrip("/") or "/"
-            if p == "/.well-known/oauth-authorization-server":
-                return self.send_json(
-                    200,
-                    {
-                        "issuer": base,
-                        "authorization_endpoint": base + "/authorize",
-                        "token_endpoint": base + "/token",
-                        "registration_endpoint": base + "/register",
-                        "response_types_supported": ["code"],
-                        "grant_types_supported": ["authorization_code", "refresh_token"],
-                        "code_challenge_methods_supported": ["S256", "plain"],
-                        "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
-                        "scopes_supported": ["ops"],
-                    },
-                )
-            if p in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
-                return self.send_json(
-                    200,
-                    {
-                        "resource": base + "/mcp",
-                        "authorization_servers": [base],
-                        "scopes_supported": ["ops"],
-                        "bearer_methods_supported": ["header"],
-                    },
-                )
-            prm_prefix = "/.well-known/oauth-protected-resource/mcp/"
-            if p.startswith(prm_prefix):
-                aid_raw = p[len(prm_prefix) :]
-                if not disp.store.account_exists(aid_raw):
-                    return self.send_json(404, {"error": "account_not_found"})
-                return self.send_json(
-                    200,
-                    {
-                        "resource": f"{base}/mcp/{aid_raw}",
-                        "authorization_servers": [base],
-                        "scopes_supported": ["ops"],
-                        "bearer_methods_supported": ["header"],
-                    },
-                )
-            if p == "/authorize":
-                q = {k: v[0] for k, v in parse_qs(u.query).items()}
-                return self.authorize_page(q, "")
-            if p == "/setup/secrets":
-                return self.secrets_page()
-            if p == "/health":
-                accts = disp.store.list_accounts()
-                return self.send_json(
-                    200,
-                    {
-                        "ok": True,
-                        "version": __version__,
-                        "status": "unconfigured" if not accts else "configured",
-                        "time": now_str(),
-                        "accounts": [a["account_id"] for a in accts],
-                    },
-                )
-            is_mcp, bound = _extract_mcp_bound(p)
-            if is_mcp:
-                if not self.authed():
-                    meta_path = f"/.well-known/oauth-protected-resource/mcp/{bound}" if bound else "/.well-known/oauth-protected-resource"
-                    return self.unauthorized(meta_path)
-                return self.send_json(405, {"error": "method_not_allowed", "detail": "use POST JSON-RPC"}, {"Allow": "POST"})
-            return self.send_json(404, {"error": "not_found"})
-
-        def do_HEAD(self):
-            self.send_response(200)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def do_DELETE(self):
-            self.send_response(405)
-            self.send_header("Allow", "POST")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def do_POST(self):
-            u = urlparse(self.path)
-            p = u.path.rstrip("/") or "/"
-            try:
-                raw = self.body()
-            except ValueError as exc:
-                return self.send_json(400, {"error": "bad_request", "detail": str(exc)})
-
-            if p == "/setup/secrets":
-                q = {k: v[0] for k, v in parse_qs(raw.decode(errors="replace")).items()}
-                if not hmac.compare_digest(q.get("password", ""), auth_state.get_password()):
-                    return self.secrets_page(err="授权口令不正确")
-                sec_data = ws.load_secrets()
-                saved = []
-                aid = (q.get("account_id") or "").strip()
-                appid = (q.get("appid") or "").strip()
-                secret = (q.get("secret") or "").strip()
-                if aid and appid and secret:
-                    validate_account_id(aid)
-                    sec_data["accounts"][aid] = {"appid": appid, "secret": secret}
-                    saved.append(f"公众号凭证({aid})")
-                iprov = (q.get("image_provider") or "").strip()
-                ikey = (q.get("image_api_key") or "").strip()
-                if iprov and ikey:
-                    sec_data["image_providers"][iprov] = {"api_key": ikey}
-                    saved.append(f"生图Key({iprov})")
-                if not saved:
-                    return self.secrets_page(err="请至少完整填写公众号凭证（account_id/appid/secret）或生图 Key")
-                ws.save_secrets(sec_data)
-                return self.secrets_page(msg=f"已安全写入 0600 凭证文件：{', '.join(saved)}")
-
-            if p == "/register":
-                try:
-                    req = json.loads(raw or b"{}")
-                except Exception:
-                    req = {}
-                cid = "client-" + secrets.token_urlsafe(12)
-                with auth_state.lock:
-                    st = auth_state.load_state()
-                    st["clients"][cid] = {
-                        "redirect_uris": req.get("redirect_uris", []),
-                        "client_name": req.get("client_name", ""),
-                        "created": time.time(),
-                    }
-                    auth_state.save_state(st)
-                return self.send_json(
-                    201,
-                    {
-                        "client_id": cid,
-                        "redirect_uris": req.get("redirect_uris", []),
-                        "grant_types": ["authorization_code", "refresh_token"],
-                        "response_types": ["code"],
-                        "token_endpoint_auth_method": "none",
-                    },
-                )
-
-            if p == "/authorize":
-                q = {k: v[0] for k, v in parse_qs(raw.decode(errors="replace")).items()}
-                ip = self.client_address[0]
-                cnt, until = auth_state.fail.get(ip, [0, 0])
-                if until > time.time():
-                    return self.authorize_page(q, "尝试次数过多，请稍后再试")
-                if not hmac.compare_digest(q.get("password", ""), auth_state.get_password()):
-                    cnt += 1
-                    auth_state.fail[ip] = [cnt, time.time() + 600 if cnt >= 5 else 0]
-                    return self.authorize_page(q, "口令不正确")
-                auth_state.fail.pop(ip, None)
-                redirect = q.get("redirect_uri", "")
-                with auth_state.lock:
-                    st = auth_state.load_state()
-                    client = st["clients"].get(q.get("client_id", ""))
-                if client and client.get("redirect_uris") and redirect not in client["redirect_uris"]:
-                    return self.send_json(400, {"error": "redirect_uri_mismatch"})
-                if not redirect.startswith(("https://", "http://127.0.0.1", "http://localhost")):
-                    return self.send_json(400, {"error": "bad_redirect_uri"})
-                code = secrets.token_urlsafe(32)
-                auth_state.codes[code] = {
-                    "client_id": q.get("client_id", ""),
-                    "redirect_uri": redirect,
-                    "challenge": q.get("code_challenge", ""),
-                    "method": q.get("code_challenge_method", "plain"),
-                    "exp": time.time() + 600,
-                }
-                sep = "&" if "?" in redirect else "?"
-                loc = f"{redirect}{sep}code={quote(code)}"
-                if q.get("state"):
-                    loc += f"&state={quote(q['state'])}"
-                self.send_response(302)
-                self.send_header("Location", loc)
-                self.end_headers()
-                return
-
-            if p == "/token":
-                q = {k: v[0] for k, v in parse_qs(raw.decode(errors="replace")).items()}
-                grant = q.get("grant_type")
-                with auth_state.lock:
-                    st = auth_state.load_state()
-                    ok = False
-                    if grant == "authorization_code":
-                        c = auth_state.codes.pop(q.get("code", ""), None)
-                        if c and c["exp"] > time.time():
-                            verifier = q.get("code_verifier", "")
-                            if c["challenge"]:
-                                if c["method"] == "S256":
-                                    digest = (
-                                        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-                                        .rstrip(b"=")
-                                        .decode()
-                                    )
-                                    ok = hmac.compare_digest(digest, c["challenge"])
-                                else:
-                                    ok = hmac.compare_digest(verifier, c["challenge"])
-                            else:
-                                ok = True
-                    elif grant == "refresh_token":
-                        rh = hashlib.sha256(q.get("refresh_token", "").encode()).hexdigest()
-                        if st["refresh"].get(rh, 0) > time.time():
-                            del st["refresh"][rh]
-                            ok = True
-                    if not ok:
-                        return self.send_json(400, {"error": "invalid_grant"})
-                    access = secrets.token_urlsafe(32)
-                    refresh = secrets.token_urlsafe(32)
-                    st["tokens"][hashlib.sha256(access.encode()).hexdigest()] = time.time() + 30 * 86400
-                    st["refresh"][hashlib.sha256(refresh.encode()).hexdigest()] = time.time() + 180 * 86400
-                    st["tokens"] = {k: v for k, v in st["tokens"].items() if v > time.time()}
-                    st["refresh"] = {k: v for k, v in st["refresh"].items() if v > time.time()}
-                    auth_state.save_state(st)
-                return self.send_json(
-                    200,
-                    {
-                        "access_token": access,
-                        "token_type": "Bearer",
-                        "expires_in": 30 * 86400,
-                        "refresh_token": refresh,
-                        "scope": "ops",
-                    },
-                )
-
-            is_mcp, bound = _extract_mcp_bound(p)
-            if is_mcp:
-                if bound is not None:
-                    try:
-                        validate_account_id(bound)
-                    except ValueError as exc:
-                        return self.send_json(404, {"error": "account_not_found", "detail": str(exc)})
-                    if not disp.store.account_exists(bound):
-                        return self.send_json(404, {"error": "account_not_found", "detail": f"账号不存在: {bound}"})
-                if not self.authed():
-                    meta_path = f"/.well-known/oauth-protected-resource/mcp/{bound}" if bound else "/.well-known/oauth-protected-resource"
-                    return self.unauthorized(meta_path)
-                try:
-                    req = json.loads(raw or b"{}")
-                except Exception:
-                    return self.send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-                if isinstance(req, list):
-                    outs = [disp.handle_rpc(r, bound_account=bound, allow_local_files=False) for r in req]
-                    outs = [o for o in outs if o is not None]
-                    if not outs:
-                        self.send_response(202)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
-                    return self.send_rpc(outs[0] if len(outs) == 1 else outs)
-                out = disp.handle_rpc(req, bound_account=bound, allow_local_files=False)
-                if out is None:
-                    self.send_response(202)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                extra = {}
-                if req.get("method") == "initialize":
-                    extra["Mcp-Session-Id"] = secrets.token_urlsafe(24)
-                return self.send_rpc(out, extra)
-
-            return self.send_json(404, {"error": "not_found"})
-
-    return ThreadingHTTPServer((host, port), Handler)
-
-
 def run_stdio(bound_account=None, paths=None):
     ws = paths or WorkspacePaths()
     disp = MCPDispatcher(paths=ws)
@@ -1178,20 +669,13 @@ def run_stdio(bound_account=None, paths=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Open-source Multi-Account WeChat Ops MCP Server")
-    parser.add_argument("--stdio", action="store_true", help="Run over stdin/stdout JSON-RPC (enables local file ImageRef)")
+    parser = argparse.ArgumentParser(description="Core stdio Multi-Account WeChat Ops MCP Server")
+    parser.add_argument("--stdio", action="store_true", help="Compatibility flag (stdio is the default and only transport)")
     parser.add_argument("--account", default=None, help="Lock session to a single account_id")
-    parser.add_argument("--host", default=os.environ.get("MCP_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_PORT", "18787")))
-    parser.add_argument("--base-url", default=os.environ.get("MCP_BASE_URL", ""))
+    parser.add_argument("--home", default=None, help="Override WECHAT_OPS_HOME directory")
     args = parser.parse_args()
-
-    if args.stdio:
-        run_stdio(bound_account=args.account)
-        return
-    srv = create_http_server(host=args.host, port=args.port, base_url=args.base_url or None)
-    print(f"wechat-auto-ops MCP v{__version__} listening {args.host}:{args.port}", flush=True)
-    srv.serve_forever()
+    ws = WorkspacePaths(home_dir=args.home)
+    run_stdio(bound_account=args.account, paths=ws)
 
 
 if __name__ == "__main__":

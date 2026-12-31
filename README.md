@@ -1,89 +1,59 @@
 # wechat-auto-ops-mcp
 
-纯 Python 3.9+ 标准库实现（零第三方强制依赖）的多公众号运营与草稿箱 MCP 服务。用一份脱敏配置文件定义你的公众号、信源、排班和出口档位，再按你使用的 AI 平台挂载对应指南。
+纯 Python 3.9+ 标准库实现（零第三方强制依赖）的多公众号草稿箱运营核心 MCP 服务，外加一条**唯一官方维护的 Muse 自动化流水线**。
+
+本项目把「核心能力」和「平台自动化流水线」彻底拆开：
+- **核心 MCP 服务（`src/wechat_ops_mcp/`）**：平台无关的 stdio MCP，包含多号档案、三层规则继承、去 AI 味、防重复日志、草稿箱读写、Outbox 防丢稿补推和服务端生图句柄（`asset://`）。不管你用什么 AI 工具，都可以直接拿走这一层自己编排自动化。
+- **官方流水线（`pipelines/muse/`）**：代码和流程层面只维护完成度最高的 **Muse + `ssh_bridge`** 这一条 7x24 无人值守路径。
+- **其他平台踩坑笔记（`docs/platform-notes/`）**：只写实测坑点、瓶颈和自建思路，仓库内不做多平台代码适配。
 
 两条硬红线：
 - 只建草稿（贴图 `newspic` / 长图文 `news`）或导出本地成品包，绝不自动发表，绝不删除草稿。
-- 绝不把微信 `AppSecret` 或生图 API Key 写入配置文件模板或发进 AI 对话；密钥只放在 `0600` 权限的本地文件中。
+- 绝不把微信 `AppSecret` 或生图 API Key 写入配置模板或发进 AI 对话；密钥只存 `0600` 权限的本地文件。
 
-## 开始前准备清单
+> 重构前的多平台/HTTP 版本已保存在本地 git tag `v1.0-multi-platform`，可按需查阅历史实现。
 
-先看一眼脱敏示例模板 [templates/wechat-ops.example.yaml](templates/wechat-ops.example.yaml) 和 [templates/secrets.example.json](templates/secrets.example.json)，提前备好下面几样东西（可以边查边填，随时保存）：
+## 选择你的使用路径
 
-| 准备项 | 是否必填 | 说明 |
-| --- | --- | --- |
-| Python 3.9+（或 Docker） | 必填 | 运行 `wechat-ops` CLI 或启动容器 |
-| 公众号基本信息 | 必填 | 显示名称、英文 `account_id`、行业预设包（`tech-indie` / `lifestyle-travel` / `general`）、内容形态与发布节奏 |
-| 微信 `AppID` 与 `AppSecret` | 按档位 | 在公众号后台「设置与开发 → 基本配置」获取；先选 `L0_local_export` 成品包模式可暂不填写 |
-| 固定 IP 云服务器 | 按档位 | 只有 7x24 无人值守云端运行或固定出口白名单才需要；没有服务器可从 L0/L1 起步 |
+| 你的目标 | 从哪里开始 |
+| --- | --- |
+| 直接照抄一条 7x24 无人值守全自动流水线（推荐） | [pipelines/muse/README.md](pipelines/muse/README.md) |
+| 只拿核心 stdio MCP，接到自己喜欢的 AI 工具上 | [docs/core-mcp.md](docs/core-mcp.md) |
+| 看看其他 AI 工具自建自动化会踩哪些坑 | 下方「其他平台踩坑笔记」 |
 
-## 3 步开始使用
-
-### 1. 安装
+## 快速体验核心 MCP（3 步）
 
 ```bash
 git clone <YOUR_GITHUB_REPO_URL> wechat-auto-ops-mcp
 cd wechat-auto-ops-mcp
 pip install -e .
+
+wechat-ops init            # 生成 ~/.wechat-ops-mcp/wechat-ops.yaml 与 0600 密钥模板
+wechat-ops apply --offline # 默认 local_export 模式，免密钥校验并创建示例账号
+wechat-ops serve           # 启动核心 stdio MCP 服务（加 --account <id> 可锁死单号）
 ```
 
-容器部署方式见 [docs/guides/gemini.md](docs/guides/gemini.md) 或仓库根目录 `docker-compose.yml`。
+如需直推微信草稿箱：
+- Muse 云主机：`delivery_mode: ssh_bridge`（密钥只放固定 IP 服务器，见 [pipelines/muse/README.md](pipelines/muse/README.md)）。
+- 本机或固定 IP 机器直连：`delivery_mode: direct` + `wechat-ops set-secret --account <account_id>`。
 
-### 2. 生成模板并填写
+## 文档导航
 
-```bash
-wechat-ops init
-```
+### 核心服务与 Muse 流水线
+- [docs/core-mcp.md](docs/core-mcp.md)：核心 MCP 契约（33 个工具、9 个 CLI 子命令、3 种 `delivery_mode`、`ImageRef` 与环境变量）
+- [pipelines/muse/README.md](pipelines/muse/README.md)：Muse 云主机 + `ssh_bridge` 全流程搭建与验收
+- [pipelines/muse/prompts.md](pipelines/muse/prompts.md)：直接发给 Muse 的 4 组提示词
+- [docs/troubleshooting.md](docs/troubleshooting.md)：常见死坑与报错排错表
 
-该命令会在 `~/.wechat-ops-mcp/` 生成两份文件，不会覆盖你已有的数据：
-- `~/.wechat-ops-mcp/wechat-ops.yaml`：脱敏配置模板，每个字段都写明了是否必填、全部候选项和示例。随时关闭终端去查信息，回来接着填即可。
-- `~/.wechat-ops-mcp/secrets/mcp_accounts.json`：`0600` 权限的密钥占位模板。
-
-如果选了 `L1_local_direct` / `L2_proxy` / `L3_cloud_direct` / `L3_relay`，用隐藏输入命令写入密钥（不要填进 `wechat-ops.yaml`）：
-
-```bash
-wechat-ops set-secret --account my-tech-account
-```
-
-### 3. 一次校验并生效
-
-```bash
-# 先预览校验结果，不改磁盘（推荐）
-wechat-ops apply --dry-run
-
-# L0 离线模式直接生效
-wechat-ops apply --offline
-
-# 已录入密钥并配好网络时，联网体检并生效
-wechat-ops apply
-```
-
-命令会一次报出所有配置错误；校验通过后，自动创建公众号目录、编译各 AI 平台配置文件到 `~/.wechat-ops-mcp/workflows/clients/`，并运行健康检查。
-
-## 选择你的 AI 平台指南
-
-主 README 不再堆砌各平台的接入细节。找到你正在使用的平台，点进对应指南按步骤操作：
-
-| 你使用的 AI 平台 | 连接方式 | 要不要公网 HTTPS | 实战指南 |
-| --- | --- | --- | --- |
-| Cursor / Antigravity / Claude Code / OpenCode / Claude Desktop | 本地 `--stdio` | 不需要 | [docs/guides/local-agents.md](docs/guides/local-agents.md) |
-| Gemini（网页/手机端定时任务 & 本机 Computer Use） | 远程 HTTPS MCP 或本机 CLI | 定时任务需要 / Computer Use 不需要 | [docs/guides/gemini.md](docs/guides/gemini.md) |
-| Muse 云主机（7x24 无人值守主力） | 本地 `--stdio` + `L3_ssh_bridge` | 不需要 | [docs/guides/muse.md](docs/guides/muse.md) |
-| 其他未列出的 AI Agent（Windsurf / Cline / ChatGPT / Cherry Studio / Codex 等） | 按能力选用 Stdio / HTTP / CLI | 视平台而定 | [docs/guides/other-agents.md](docs/guides/other-agents.md) |
-
-## 进阶参考文档
-
-| 文档 | 内容 |
-| --- | --- |
-| [docs/configuration.md](docs/configuration.md) | 配置模板全字段参考、L0 到 L3 出口档位选型、目录结构与三层规则继承 |
-| [docs/cli-and-env.md](docs/cli-and-env.md) | 全部 CLI 子命令、`ImageRef` 图片通道、服务端生图与环境变量表 |
-| [docs/prompts.md](docs/prompts.md) | 日常推稿、不满意固化规则、编辑对比学习与回滚提示词 |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | 常见死坑与报错排错表 |
+### 其他平台踩坑笔记（仅文档说明，不做代码适配）
+- [docs/platform-notes/gemini-scheduled.md](docs/platform-notes/gemini-scheduled.md)：Gemini 网页/手机端定时任务（`chunked` 超时、Base64 截断、Drive 权限与网关维护成本）
+- [docs/platform-notes/gemini-computer-use.md](docs/platform-notes/gemini-computer-use.md)：Gemini Computer Use（联网人工审批、依赖电脑常开、近似时间窗）
+- [docs/platform-notes/local-ide-agents.md](docs/platform-notes/local-ide-agents.md)：Cursor / Claude Code / Antigravity / OpenCode / Claude Desktop（接入要点、缺云端调度、家宽 `40164` IP 漂移）
 
 ## 测试与许可
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
 License: MIT

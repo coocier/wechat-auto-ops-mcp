@@ -72,7 +72,8 @@ class AssetStore:
                 continue
             meta_path = os.path.join(self.assets_dir, fn)
             try:
-                meta = json.load(open(meta_path, encoding="utf-8"))
+                with open(meta_path, encoding="utf-8") as f:
+                    meta = json.load(f)
                 created = float(meta.get("created_at", 0))
             except Exception:
                 continue
@@ -116,14 +117,16 @@ class AssetStore:
         meta_path = base + ".json"
         if not os.path.isfile(meta_path):
             raise ValueError(f"找不到图片句柄 {asset_ref}（可能已过期清理，默认 TTL 24 小时，请重新生成）")
-        meta = json.load(open(meta_path, encoding="utf-8"))
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
         created = float(meta.get("created_at", 0))
         if time.time() - created > self.ttl_seconds:
             raise ValueError(f"图片句柄 {asset_ref} 已过期，请重新生成")
         data_path = base + str(meta.get("ext", ".png"))
         if not os.path.isfile(data_path):
             raise ValueError(f"图片句柄 {asset_ref} 对应的文件缺失")
-        raw = open(data_path, "rb").read(max_bytes + 1)
+        with open(data_path, "rb") as f:
+            raw = f.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise ValueError(f"图片句柄 {asset_ref} 超过大小上限 {max_bytes // 1024}KB")
         ext, mime = detect_image_type(raw, allow_webp=False)

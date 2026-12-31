@@ -21,7 +21,8 @@ class TestRuleIteration(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _md5(self, rel):
-        data = open(os.path.join(self.store.account_dir("demo"), rel), "rb").read()
+        with open(os.path.join(self.store.account_dir("demo"), rel), "rb") as f:
+            data = f.read()
         return hashlib.md5(data).hexdigest()
 
     def test_update_params_and_rollback_identity(self):

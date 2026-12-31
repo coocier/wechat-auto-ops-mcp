@@ -1,12 +1,12 @@
-# wechat-auto-ops-mcp 声明式配置模板（脱敏示例，不含任何密钥）
+# wechat-auto-ops-mcp 核心配置模板（脱敏示例，不含任何密钥）
 #
-# 使用方式（随时可中断保存，集齐信息后再应用）：
-#   1. 运行 `wechat-ops init` 生成个人配置 `~/.wechat-ops-mcp/wechat-ops.yaml`
-#      以及 `0600` 权限的密钥模板 `~/.wechat-ops-mcp/secrets/mcp_accounts.json`
-#   2. 按注释逐项填写本文件；带 [必填] 标记的项必须填妥，其余可先保留默认
-#   3. 需要直推微信草稿箱或使用服务端生图时，运行 `wechat-ops set-secret --account <id>`
-#      或直接编辑 `~/.wechat-ops-mcp/secrets/mcp_accounts.json`（绝不要把密钥写进本文件）
-#   4. 运行 `wechat-ops apply`（无外网或 L0 可加 `--offline`），一次校验并生效
+# 使用方式：
+#   1. 运行 `wechat-ops init` 生成 `~/.wechat-ops-mcp/wechat-ops.yaml`
+#      与 `0600` 权限的密钥模板 `~/.wechat-ops-mcp/secrets/mcp_accounts.json`
+#   2. 按注释填写本文件（绝不要把 secret / api_key 写进本文件）
+#   3. 使用 direct 模式推微信草稿箱或启用服务端生图时，运行：
+#      `wechat-ops set-secret --account <account_id>`
+#   4. 运行 `wechat-ops apply`（local_export 或离线环境加 `--offline`）
 #
 # 两条安全红线：
 #   - 本文件禁止写入 secret / appsecret / api_key / relay_token / password
@@ -15,54 +15,35 @@
 version: 1
 
 global:
-  # [必填] 部署档位（决定怎么处理微信公众平台 IP 白名单 40164）
+  # [必填] 出口模式
   # 候选项：
-  #   - L0_local_export  : 无服务器、免 AppSecret，只导出成品包到 outbox/ 手动贴进后台（默认，开箱即跑）
-  #   - L1_local_direct  : 家用/办公电脑直连微信；IP 变化撞 40164 自动暂存 outbox/，加白后 flush 补推
-  #   - L2_proxy         : 本机 + 固定 IP 静态出口代理（需填写下方 wechat_proxy_url）
-  #   - L3_ssh_bridge    : Muse 云主机通过 SSH 管道调用自有固定 IP 服务器（需填写下方 ssh_bridge.host）
-  #   - L3_cloud_direct  : 固定 IP 云服务器直接跑 HTTP MCP（适合 Gemini 定时任务等纯云端沙盒）
-  #   - L3_relay         : 本地 MCP + 固定 IP 服务器无状态 Nginx 中转（需填写下方 wechat_api_base）
-  infra_tier: L0_local_export
+  #   - local_export : 默认开箱试跑，免密钥，只导出成品包到 outbox/
+  #   - direct       : 直连微信 API；遇 40164 自动暂存 outbox/，加白后运行 `wechat-ops flush` 补推
+  #   - ssh_bridge   : 通过 SSH 管道调用自有固定 IP 服务器执行 `wechat-ops remote-push`（Muse 主力推荐）
+  delivery_mode: local_export
 
-  # [必填] 目标 AI 平台宿主（可多选，决定编译哪些客户端配置与执行提示词）
-  # 候选项：
-  #   - local_agent  : Cursor / Antigravity / Claude Code / OpenCode / Claude Desktop（本地 --stdio）
-  #   - muse         : Muse 云主机（推荐配合 L3_ssh_bridge，免域名）
-  #   - computer_use : Gemini Computer Use / 本机终端半自动 CLI（免域名）
-  #   - gemini       : Gemini 网页或手机端定时任务（纯云端沙盒，需公网 HTTPS 域名）
-  #   - cloud_remote : ChatGPT / Claude Web 等其他纯云端远程 MCP 宿主（需公网 HTTPS 域名）
-  host_archetypes: [local_agent]
-
-  # [条件必填] 远程 MCP 对外 HTTPS 域名
-  # 仅当 infra_tier 为 L3_cloud_direct 或 host_archetypes 包含 gemini / cloud_remote 时需要填写
-  # 例："https://mcp.example.com"（注意使用你自己的域名）
-  base_url: ""
-
-  # [条件必填] 微信接口地址（默认直连官方；仅 L3_relay 档位改成你的无状态中转域名）
-  # 例："https://wx-relay.example.com"
+  # [可选] 微信接口地址（默认官方；如自建固定 IP 反代可替换）
   wechat_api_base: "https://api.weixin.qq.com"
 
-  # [条件必填] 静态出口代理地址（仅 L2_proxy 档位必填）
-  # 例："http://user:pass@1.2.3.4:8080"
+  # [可选] 静态出口代理地址（direct 模式下如需固定出口 IP 可填写，如 "http://user:pass@1.2.3.4:8080"）
   wechat_proxy_url: ""
 
-  # [条件必填] SSH 中转配置（仅 L3_ssh_bridge 档位必填，适合 Muse 云主机）
+  # [条件必填] SSH 桥接配置（仅 delivery_mode: ssh_bridge 时必填）
   ssh_bridge:
     host: ""                             # 固定 IP 云服务器的 IP 或域名
     user: "root"                         # SSH 登录用户名
-    port: 22                             # SSH 端口（正整数）
+    port: 22                             # SSH 端口
     key_path: ""                         # SSH 私钥路径，留空使用默认 ~/.ssh/
     remote_cmd: "wechat-ops remote-push" # 远端接收命令，一般保持默认
     remote_home: ""                      # 远端 WECHAT_OPS_HOME，留空使用默认
 
-  # [可选] 服务端生图（适合纯云端沙盒避免 Base64 超限，消耗独立 API 额度）
-  # 注意：API Key 不要写在这里，请写入 secrets/mcp_accounts.json 或运行 `wechat-ops set-secret --image-provider <别名>`
+  # [可选] 服务端生图（启用后调用 generate_image 返回 asset:// 短句柄，消耗独立 API 额度）
+  # 注意：API Key 请通过 `wechat-ops set-secret --image-provider <别名>` 写入 0600 文件
   image_gen:
     enabled: false
-    default_provider: ""                 # 启用后填下方 providers 中的别名，如 "openai" 或 "gemini"
+    default_provider: ""
     providers: {}
-    # 启用示例（取消注释并按需修改）：
+    # 启用示例：
     # default_provider: "openai"
     # providers:
     #   openai:
@@ -75,35 +56,29 @@ global:
     #     model: "gemini-2.5-flash-image"
 
 accounts:
-  # [必填] 第 1 个公众号（至少配置 1 个；可复制整段追加第 2、第 3 个号）
+  # [必填] 第 1 个公众号（可复制整段追加多个号）
   - account_id: my-tech-account          # [必填] 唯一 ID：小写英文/数字/-/_，1-64 位
     name: "我的示例公众号"                 # [必填] 公众号显示名称
 
-    # [必填] 行业预设包（决定默认人设、红线、推荐信源与封面风格建议）
-    # 候选项：
-    #   - tech-indie       : 科技 / AI / 独立开发（附 16 个公开一手信源）
-    #   - lifestyle-travel : 出行 / 生活方式 / 地方风物（三层信源结构）
-    #   - general          : 通用自定义（财经、职场、读书、美食、教育等任意垂类）
+    # [必填] 行业预设包：tech-indie | lifestyle-travel | general
     preset: tech-indie
 
-    # [可选] 留空或省略时自动继承 preset 默认值
+    # [可选] 留空或省略时继承 preset 默认值
     description: "分享普通人用得上的 AI 工具与开源项目"
     audience: "关注效率工具、AI 实践与数字生活的读者"
     persona: "懂技术的务实朋友，讲清楚变化与代价，少喊口号"
     forbidden_topics: "纯融资通稿、加密行情喊单、无实测依据的跑分榜单"
 
-    # [必填] 允许的内容形态（至少选 1 项）
-    # 候选项：tietu（贴图 newspic） | article（长图文 news）
+    # [必填] 允许的内容形态：tietu（贴图 newspic） | article（长图文 news）
     content_modes: [tietu, article]
 
-    # [可选] 默认形态（必须包含在 content_modes 中；省略取第一项）
+    # [可选] 默认形态（须包含在 content_modes 中）
     default_mode: tietu
 
-    # [必填] 发布节奏
-    # 候选项：shifts（固定早晚班次） | weekly（周更） | adhoc（按需触发）
+    # [必填] 发布节奏：shifts | weekly | adhoc
     schedule_mode: shifts
 
-    # [可选] 仅 schedule_mode 为 shifts 时生效；省略则默认 morning(08:00,2) 与 evening(18:30,2)
+    # [可选] 仅 schedule_mode: shifts 时生效
     shifts:
       morning:
         label: "上午班 08:00"
@@ -112,28 +87,20 @@ accounts:
         label: "晚班 18:30"
         batch_size: 2
 
-    # [必填] 配图与生图通道策略
-    # 候选项：
-    #   - local_file      : 本机磁盘路径直传（推荐 local_agent / computer_use / --stdio）
-    #   - host_native     : 使用宿主内置生图（推荐 Muse 云主机 --stdio；远程 HTTP 优先直链或 gdrive://）
-    #   - server_generate : 调用服务端 generate_image 返回 asset://（需同时启用 global.image_gen）
-    #   - manual_photo    : 人工实拍或自有图库（无图时写入待确认清单）
+    # [必填] 配图策略：local_file | host_native | server_generate | manual_photo
     image_policy: local_file
 
-    # [可选] 启用的去 AI 味规范（省略则全部启用）
-    # 候选项：humanizer-zh | shuorenhua | de-ai-writing | humanizer-chinese
+    # [可选] 去 AI 味规范：humanizer-zh | shuorenhua | de-ai-writing | humanizer-chinese
     deai_skills: [humanizer-zh, shuorenhua, de-ai-writing, humanizer-chinese]
 
-    # [可选] 重点关注地域（适合出行/地方风物类账号，如 [成都, 川西]）
+    # [可选] 重点地域与固定合集
     focus_regions: []
-
-    # [可选] 固定合集名称（按手册归类提示人工打标）
     collections: []
 
-    # [可选] 信源新鲜度窗口（天，正整数）
+    # [可选] 信源新鲜度窗口（天）
     freshness_days: 3
 
-    # [可选] 贴图硬参数（微信接口上限：title_max_len <= 32，max_images <= 20）
+    # [可选] 贴图硬参数（微信上限：title_max_len <= 32，max_images <= 20）
     tietu:
       title_max_len: 20
       content_min_len: 50
@@ -142,13 +109,13 @@ accounts:
       require_hashtags: true
       max_images: 3
 
-    # [可选] 长图文硬参数（微信接口上限：title_max_len <= 64，digest_max_len <= 120，max_images <= 20）
+    # [可选] 长图文硬参数（微信上限：title_max_len <= 64，digest_max_len <= 120，max_images <= 20）
     article:
       title_max_len: 64
       digest_max_len: 120
       max_images: 20
 
-    # [可选] 自定义信源列表（省略或保持注释则自动继承 preset 推荐信源）
+    # [可选] 自定义信源（省略则继承 preset 推荐信源）
     # sources:
     #   - category: "核心源"
     #     name: "官方文档或博客"
@@ -156,13 +123,3 @@ accounts:
     #     signal: "一手实测"
     #     freshness: "3 天"
     #     note: "跳过纯通稿"
-
-  # 多号示例（去掉注释即可同时管理第 2 个公众号）：
-  # - account_id: my-travel-account
-  #   name: "我的出行示例号"
-  #   preset: lifestyle-travel
-  #   content_modes: [tietu, article]
-  #   default_mode: article
-  #   schedule_mode: weekly
-  #   image_policy: manual_photo
-  #   focus_regions: [成都, 川西]

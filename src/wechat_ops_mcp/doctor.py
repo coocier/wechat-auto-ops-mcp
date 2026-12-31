@@ -1,4 +1,4 @@
-"""6-point health check & --rules bloat audit (stdlib only)."""
+"""5-point health check & --rules bloat audit (stdlib only)."""
 import os
 import stat
 import urllib.request
@@ -26,7 +26,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
     wx = WeChatClient(paths=paths)
     rm = RuleManager(store)
     gcfg = paths.load_global_config()
-    tier = gcfg.get("infra_tier", "L1_local_direct")
+    mode = gcfg.get("delivery_mode", "local_export")
 
     checks = []
     ok = True
@@ -39,7 +39,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
 
     # 1. Workspace directory
     if os.path.isdir(paths.home_dir):
-        add("workspace", "PASS", f"数据目录就绪：{paths.home_dir}（档位：{tier}）")
+        add("workspace", "PASS", f"数据目录就绪：{paths.home_dir}（出口模式：{mode}）")
     else:
         add("workspace", "WARN", f"数据目录尚未创建：{paths.home_dir}（运行 `wechat-ops init` 生成配置模板）")
 
@@ -61,12 +61,12 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
 
     # 3. Secrets file permissions (0600) and placeholder detection
     if os.path.isfile(paths.secrets_file):
-        mode = stat.S_IMODE(os.stat(paths.secrets_file).st_mode)
-        if mode & 0o077:
-            add("secrets_perm", "WARN", f"凭证文件权限过宽（{oct(mode)}），建议执行 `chmod 600 {paths.secrets_file}`")
+        perm = stat.S_IMODE(os.stat(paths.secrets_file).st_mode)
+        if perm & 0o077:
+            add("secrets_perm", "WARN", f"凭证文件权限过宽（{oct(perm)}），建议执行 `chmod 600 {paths.secrets_file}`")
         else:
             placeholder_accts = []
-            if tier not in ("L0_local_export", "L3_ssh_bridge") and accounts:
+            if mode == "direct" and accounts:
                 try:
                     sec_accts = paths.load_secrets().get("accounts") or {}
                     targets = [a for a in accounts if not account_filter or a["account_id"] == account_filter]
@@ -81,29 +81,33 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
                 add(
                     "secrets_perm",
                     "WARN",
-                    f"凭证文件权限安全（{oct(mode)}），但以下账号仍为占位符：{', '.join(placeholder_accts)}（运行 `wechat-ops set-secret --account <id>` 录入真实凭证）",
+                    f"凭证文件权限安全（{oct(perm)}），但以下账号仍为占位符：{', '.join(placeholder_accts)}（运行 `wechat-ops set-secret --account <id>` 录入真实凭证）",
                 )
             else:
-                add("secrets_perm", "PASS", f"凭证文件权限安全（{oct(mode)}）：{paths.secrets_file}")
-    elif tier == "L0_local_export":
-        add("secrets_perm", "PASS", "L0 免 API 模式无需微信凭证文件")
-    elif tier == "L3_ssh_bridge":
+                add("secrets_perm", "PASS", f"凭证文件权限安全（{oct(perm)}）：{paths.secrets_file}")
+    elif mode == "local_export":
+        add("secrets_perm", "PASS", "local_export 模式无需微信凭证文件")
+    elif mode == "ssh_bridge":
         sb_host = str((gcfg.get("ssh_bridge") or {}).get("host") or "").strip()
         if sb_host:
-            add("secrets_perm", "PASS", f"L3_ssh_bridge 模式：微信 AppSecret 仅存放在固定 IP 服务器 `{sb_host}`，本机/Muse 无需存放密钥")
+            add("secrets_perm", "PASS", f"ssh_bridge 模式：微信 AppSecret 仅存放在固定 IP 服务器 `{sb_host}`，本机无需存放密钥")
         else:
-            add("secrets_perm", "WARN", "L3_ssh_bridge 模式尚未配置 ssh_bridge.host")
+            add("secrets_perm", "WARN", "ssh_bridge 模式尚未配置 ssh_bridge.host")
     else:
-        add("secrets_perm", "WARN", f"尚未创建凭证文件：{paths.secrets_file}（L1-L3 模式请运行 `wechat-ops set-secret --account <id>` 或访问 `/setup/secrets` 录入）")
+        add(
+            "secrets_perm",
+            "WARN",
+            f"尚未创建凭证文件：{paths.secrets_file}（direct 模式请运行 `wechat-ops set-secret --account <id>` 录入）",
+        )
 
     # 4. Egress IP probe
     if offline:
         add("egress_ip", "SKIP", "offline 模式已跳过公网出口 IP 探测")
-    elif tier == "L0_local_export":
-        add("egress_ip", "PASS", "L0 免 API 模式无需白名单 IP")
-    elif tier == "L3_ssh_bridge":
+    elif mode == "local_export":
+        add("egress_ip", "PASS", "local_export 模式无需白名单 IP")
+    elif mode == "ssh_bridge":
         sb_host = str((gcfg.get("ssh_bridge") or {}).get("host") or "").strip()
-        add("egress_ip", "PASS", f"L3_ssh_bridge 模式：微信请求出口 IP 来自自有固定 IP 服务器 `{sb_host or '未填'}`")
+        add("egress_ip", "PASS", f"ssh_bridge 模式：微信请求出口 IP 来自固定 IP 服务器 `{sb_host or '未填'}`")
     else:
         ip = _probe_egress_ip()
         if ip:
@@ -112,7 +116,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
             add("egress_ip", "WARN", "未能探测到公网出口 IP（离线或网络受限）")
 
     # 5. WeChat draft/count connectivity
-    if offline or tier == "L0_local_export" or not accounts:
+    if offline or mode == "local_export" or not accounts:
         add("wechat_api", "SKIP", "当前无需或已跳过微信接口实测")
     else:
         targets = [a for a in accounts if not account_filter or a["account_id"] == account_filter]
@@ -134,16 +138,6 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
             except Exception as exc:
                 add(f"wechat_api:{aid}", "FAIL", str(exc))
 
-    # 6. Compiled workflows
-    summary_md = os.path.join(paths.workflows_dir, "SUMMARY.md")
-    if accounts:
-        if os.path.isfile(summary_md):
-            add("workflows", "PASS", f"自动化发布流已编译：{summary_md}")
-        else:
-            add("workflows", "WARN", "尚未编译自动化发布流，请运行 `wechat-ops export-workflows`")
-    else:
-        add("workflows", "SKIP", "尚无账号，跳过工作流产物检查")
-
     # Optional: rule bloat audit
     if check_rules and accounts:
         targets = [a for a in accounts if not account_filter or a["account_id"] == account_filter]
@@ -155,11 +149,11 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
             else:
                 add(f"rules:{aid}", "WARN", "；".join(rep["warnings"]))
 
-    return {"ok": ok, "tier": tier, "checks": checks}
+    return {"ok": ok, "delivery_mode": mode, "checks": checks}
 
 
 def format_doctor_report(report):
-    lines = [f"wechat-ops doctor（部署档位：{report['tier']}）", ""]
+    lines = [f"wechat-ops doctor（出口模式：{report['delivery_mode']}）", ""]
     for c in report["checks"]:
         lines.append(f"[{c['status']}] {c['name']}: {c['detail']}")
     lines.append("")

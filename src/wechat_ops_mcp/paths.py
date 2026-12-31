@@ -11,15 +11,7 @@ BUILTIN_TEMPLATES_DIR = os.path.join(ASSETS_DIR, "templates")
 
 DEFAULT_HOME = os.path.join(os.path.expanduser("~"), ".wechat-ops-mcp")
 
-VALID_INFRA_TIERS = (
-    "L0_local_export",
-    "L1_local_direct",
-    "L2_proxy",
-    "L3_ssh_bridge",
-    "L3_cloud_direct",
-    "L3_relay",
-)
-VALID_HOST_ARCHETYPES = ("muse", "computer_use", "local_agent", "cloud_remote", "gemini")
+VALID_DELIVERY_MODES = ("local_export", "direct", "ssh_bridge")
 VALID_IMAGE_POLICIES = ("host_native", "server_generate", "local_file", "manual_photo")
 
 
@@ -56,14 +48,8 @@ class WorkspacePaths:
         self.secrets_file = os.path.expanduser(
             os.environ.get("WECHAT_SECRETS_FILE") or os.path.join(self.secrets_dir, "mcp_accounts.json")
         )
-        self.state_dir = os.path.expanduser(
-            os.environ.get("MCP_STATE_DIR") or os.path.join(self.home_dir, "state")
-        )
-        self.state_file = os.path.join(self.state_dir, "state.json")
-        self.password_file = os.path.join(self.state_dir, "password.txt")
         self.outbox_dir = os.path.join(self.home_dir, "outbox")
         self.tmp_assets_dir = os.path.join(self.home_dir, "tmp_assets")
-        self.workflows_dir = os.path.join(self.home_dir, "workflows")
 
     def ensure_dirs(self):
         for d in (
@@ -71,10 +57,8 @@ class WorkspacePaths:
             self.accounts_dir,
             self.shared_overrides_dir,
             self.secrets_dir,
-            self.state_dir,
             self.outbox_dir,
             self.tmp_assets_dir,
-            self.workflows_dir,
         ):
             os.makedirs(d, exist_ok=True)
         try:
@@ -84,9 +68,7 @@ class WorkspacePaths:
 
     def load_global_config(self):
         defaults = {
-            "infra_tier": "L1_local_direct",
-            "host_archetypes": ["muse"],
-            "base_url": "",
+            "delivery_mode": "local_export",
             "wechat_api_base": "https://api.weixin.qq.com",
             "wechat_proxy_url": "",
             "ssh_bridge": {
@@ -106,21 +88,26 @@ class WorkspacePaths:
         if not os.path.isfile(self.config_file):
             return defaults
         try:
-            data = json.load(open(self.config_file, encoding="utf-8"))
+            with open(self.config_file, encoding="utf-8") as f:
+                data = json.load(f)
         except Exception:
             return defaults
         if not isinstance(data, dict):
             return defaults
         merged = dict(defaults)
-        merged.update(data)
+        for key in ("delivery_mode", "wechat_api_base", "wechat_proxy_url", "ssh_bridge", "image_gen"):
+            if key in data:
+                merged[key] = data[key]
+        if merged.get("delivery_mode") not in VALID_DELIVERY_MODES:
+            merged["delivery_mode"] = defaults["delivery_mode"]
         if not isinstance(merged.get("ssh_bridge"), dict):
-            merged["ssh_bridge"] = defaults["ssh_bridge"]
+            merged["ssh_bridge"] = dict(defaults["ssh_bridge"])
         else:
             sb = dict(defaults["ssh_bridge"])
             sb.update(merged["ssh_bridge"])
             merged["ssh_bridge"] = sb
         if not isinstance(merged.get("image_gen"), dict):
-            merged["image_gen"] = defaults["image_gen"]
+            merged["image_gen"] = dict(defaults["image_gen"])
         else:
             ig = dict(defaults["image_gen"])
             ig.update(merged["image_gen"])
@@ -139,7 +126,8 @@ class WorkspacePaths:
         if not os.path.isfile(self.secrets_file):
             return {"accounts": {}, "image_providers": {}}
         try:
-            data = json.load(open(self.secrets_file, encoding="utf-8"))
+            with open(self.secrets_file, encoding="utf-8") as f:
+                data = json.load(f)
         except Exception as exc:
             raise RuntimeError(f"无法解析凭证文件 {os.path.basename(self.secrets_file)}: {exc}")
         if not isinstance(data, dict):

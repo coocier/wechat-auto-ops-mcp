@@ -1,4 +1,4 @@
-"""Multi-account WeChat client with unified ImageRef, L0/L1 Outbox & 40164 IP parser."""
+"""Multi-account WeChat client with unified ImageRef, Outbox & 40164 IP parser."""
 import base64
 import json
 import os
@@ -22,23 +22,6 @@ MAX_INLINE_BYTES = 1 * 1024 * 1024
 MAX_TIETU_IMAGE_BYTES = 10 * 1024 * 1024
 
 IP_40164_RE = re.compile(r"invalid\s+ip\s+([0-9a-fA-F.:]+)", re.IGNORECASE)
-GDRIVE_PATTERNS = (
-    re.compile(r"^gdrive://([a-zA-Z0-9_-]{10,})$"),
-    re.compile(r"^https?://drive\.google\.com/file/d/([a-zA-Z0-9_-]{10,})"),
-    re.compile(r"^https?://drive\.google\.com/open\?[^#]*\bid=([a-zA-Z0-9_-]{10,})"),
-    re.compile(r"^https?://drive\.google\.com/uc\?[^#]*\bid=([a-zA-Z0-9_-]{10,})"),
-)
-
-
-def normalize_gdrive_url(value):
-    """Return (download_url, is_gdrive). Converts share links and gdrive://<id>."""
-    val = (value or "").strip()
-    for pat in GDRIVE_PATTERNS:
-        m = pat.match(val)
-        if m:
-            fid = m.group(1)
-            return f"https://drive.google.com/uc?export=download&id={fid}", True
-    return val, False
 
 
 def extract_40164_ip(text):
@@ -56,7 +39,7 @@ def _download_img(url, label, max_bytes):
 
 
 def resolve_image_ref(value, label, max_bytes, asset_store=None, allow_local_files=False, allow_webp=False):
-    """Resolve unified ImageRef: asset:// | https:// | file:// (stdio only) | base64."""
+    """Resolve unified ImageRef: asset:// | https:// | file:// | base64."""
     val = (value or "").strip() if isinstance(value, str) else ""
     if not val:
         raise ValueError(f"{label} 为空")
@@ -66,37 +49,27 @@ def resolve_image_ref(value, label, max_bytes, asset_store=None, allow_local_fil
             raise ValueError(f"{label} 传入了 asset:// 句柄，但服务端未挂载 AssetStore")
         return asset_store.get(val, max_bytes=max_bytes)
 
-    norm_url, is_gdrive = normalize_gdrive_url(val)
-    if is_gdrive or norm_url.startswith(("http://", "https://")):
-        raw = _download_img(norm_url, label, max_bytes)
-        if is_gdrive:
-            head = raw.lstrip()[:24].lower()
-            if head.startswith((b"<!doctype", b"<html", b"<")):
-                raise ValueError(
-                    f"{label} Google Drive 返回了网页而非图片数据："
-                    "请确认该文件已开启「知道链接的任何人可查看」，或直接提供可公开下载的图床直链。"
-                )
+    if val.startswith(("http://", "https://")):
+        raw = _download_img(val, label, max_bytes)
     elif val.startswith("file://") or (os.path.isabs(val) and os.path.exists(val)):
         if not allow_local_files:
             raise ValueError(
-                f"安全拦截：{label} 在远程 HTTP 模式下禁止读取本地文件路径（{val[:40]}...）。"
-                "请改用服务端 generate_image 返回的 asset:// 短句柄，或传入公网 https:// 图片直链；"
-                "如需直读本机磁盘文件，请使用本地 `--stdio` 模式。"
+                f"安全拦截：{label} 当前调用上下文禁止读取本地文件路径（{val[:40]}...）。"
+                "请改用服务端 generate_image 返回的 asset:// 短句柄，或传入公网 https:// 图片直链。"
             )
         local_path = val[len("file://") :] if val.startswith("file://") else val
         local_path = urllib.parse.unquote(local_path)
         if not os.path.isfile(local_path):
             raise ValueError(f"{label} 本地文件不存在：{local_path}")
-        raw = open(local_path, "rb").read(max_bytes + 1)
+        with open(local_path, "rb") as f:
+            raw = f.read(max_bytes + 1)
     else:
         try:
             raw = base64.b64decode(val, validate=True)
         except Exception:
             raise ValueError(
                 f"{label} 不是合法 Base64 或图片引用。"
-                "提示：若在纯云端沙盒（如 Gemini/ChatGPT/Claude 网页端）调用，"
-                "大图转 Base64 极易被上下文截断。"
-                "请改用 `generate_image` 获取 `asset://` 短句柄，或传入 `https://` 图片直链。"
+                "请改用本地磁盘路径（file://）、`generate_image` 返回的 `asset://` 短句柄，或 `https://` 图片直链。"
             )
 
     if not raw:
@@ -150,18 +123,18 @@ class WeChatClient:
         self._lock = threading.Lock()
         self._token_cache = {}  # account_id -> (token, expires_at)
 
-    def _infra_tier(self):
+    def _delivery_mode(self):
         if self.force_direct:
-            return "L3_cloud_direct"
-        return os.environ.get("WECHAT_INFRA_TIER") or self.paths.load_global_config().get(
-            "infra_tier", "L1_local_direct"
+            return "direct"
+        return os.environ.get("WECHAT_DELIVERY_MODE") or self.paths.load_global_config().get(
+            "delivery_mode", "local_export"
         )
 
     def _ssh_bridge_call(self, req_payload):
         sb = self.paths.load_global_config().get("ssh_bridge") or {}
         host = str(sb.get("host") or os.environ.get("WECHAT_SSH_HOST") or "").strip()
         if not host:
-            raise RuntimeError("L3_ssh_bridge 尚未配置 ssh_bridge.host（自有固定 IP 云服务器地址）")
+            raise RuntimeError("ssh_bridge 模式尚未配置 ssh_bridge.host（自有固定 IP 云服务器地址）")
         user = str(sb.get("user") or os.environ.get("WECHAT_SSH_USER") or "").strip()
         port = int(sb.get("port") or os.environ.get("WECHAT_SSH_PORT") or 22)
         key_path = os.path.expanduser(str(sb.get("key_path") or os.environ.get("WECHAT_SSH_KEY") or "").strip())
@@ -232,13 +205,12 @@ class WeChatClient:
         if account_id not in accounts_map:
             raise RuntimeError(
                 f"凭证文件 {os.path.basename(self.paths.secrets_file)} 中未找到账号 {account_id}。"
-                "请运行 `wechat-ops set-secret --account "
-                f"{account_id}` 或访问带授权口令的 `/setup/secrets` 录入（切勿在聊天框发送 AppSecret）。"
+                f"请运行 `wechat-ops set-secret --account {account_id}` 录入（切勿在聊天框发送 AppSecret）。"
             )
         return self._normalize_creds(accounts_map[account_id])
 
     def has_credentials(self, account_id):
-        if self._infra_tier() == "L3_ssh_bridge":
+        if self._delivery_mode() == "ssh_bridge":
             sb = self.paths.load_global_config().get("ssh_bridge") or {}
             return bool(str(sb.get("host") or os.environ.get("WECHAT_SSH_HOST") or "").strip())
         try:
@@ -362,7 +334,7 @@ class WeChatClient:
         return url
 
     def check_account(self, account_id, account_name):
-        if self._infra_tier() == "L3_ssh_bridge":
+        if self._delivery_mode() == "ssh_bridge":
             return self._ssh_bridge_call(
                 {"action": "check", "account_id": account_id, "account_name": account_name}
             )
@@ -376,7 +348,7 @@ class WeChatClient:
     def list_drafts(self, account_id, account_name, offset=0, count=20):
         off = max(int(offset or 0), 0)
         cnt = min(max(int(count or 20), 1), 20)
-        if self._infra_tier() == "L3_ssh_bridge":
+        if self._delivery_mode() == "ssh_bridge":
             return self._ssh_bridge_call(
                 {
                     "action": "list_drafts",
@@ -521,14 +493,14 @@ class WeChatClient:
         ]
         payload = {"title": title, "content": content, "author": author}
 
-        if export_only or self._infra_tier() == "L0_local_export":
+        if export_only or self._delivery_mode() == "local_export":
             rec = self.outbox_store.save_job(account_id, account_name, "tietu", "exported", payload, decoded)
             return (
-                f"已导出本地成品包（L0 免 API 模式）：账号【{account_name}】（{account_id}） "
+                f"已导出本地成品包（local_export 模式）：账号【{account_name}】（{account_id}） "
                 f"标题《{title}》 job_id={rec['job_id']} 目录={rec['bundle_dir']}（含 DELIVERY.md 与图片）。"
             )
 
-        if self._infra_tier() == "L3_ssh_bridge":
+        if self._delivery_mode() == "ssh_bridge":
             encoded_imgs = [base64.b64encode(raw).decode("ascii") for raw, _e, _m in decoded]
             try:
                 return self._ssh_bridge_call(
@@ -637,16 +609,16 @@ class WeChatClient:
             "content_source_url": source_url,
         }
 
-        if export_only or self._infra_tier() == "L0_local_export":
+        if export_only or self._delivery_mode() == "local_export":
             rec = self.outbox_store.save_job(
                 account_id, account_name, "article", "exported", payload, decoded, cover=cover
             )
             return (
-                f"已导出本地成品包（L0 免 API 模式）：账号【{account_name}】（{account_id}） "
+                f"已导出本地成品包（local_export 模式）：账号【{account_name}】（{account_id}） "
                 f"标题《{title}》 job_id={rec['job_id']} 目录={rec['bundle_dir']}（含 DELIVERY.md 与图片）。"
             )
 
-        if self._infra_tier() == "L3_ssh_bridge":
+        if self._delivery_mode() == "ssh_bridge":
             encoded_cover = base64.b64encode(cover[0]).decode("ascii")
             encoded_imgs = [base64.b64encode(raw).decode("ascii") for raw, _e, _m in decoded]
             try:
@@ -716,12 +688,14 @@ class WeChatClient:
             bdir = rec["bundle_dir"]
             images = []
             for fn in rec.get("image_files") or []:
-                raw = open(os.path.join(bdir, fn), "rb").read()
+                with open(os.path.join(bdir, fn), "rb") as f:
+                    raw = f.read()
                 ext, mime = detect_image_type(raw)
                 images.append((raw, ext, mime))
             cover = None
             if rec.get("cover_file"):
-                raw = open(os.path.join(bdir, rec["cover_file"]), "rb").read()
+                with open(os.path.join(bdir, rec["cover_file"]), "rb") as f:
+                    raw = f.read()
                 ext, mime = detect_image_type(raw)
                 cover = (raw, ext, mime)
             try:

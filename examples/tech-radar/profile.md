@@ -19,7 +19,6 @@ shifts:
 image_policy: server_generate
 deai_skills: [humanizer-zh, shuorenhua, de-ai-writing, humanizer-chinese]
 focus_regions: []
-workflow_targets: [muse, gemini, local_agent]
 tietu:
   title_max_len: 20
   content_min_len: 50
