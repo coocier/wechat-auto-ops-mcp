@@ -21,7 +21,7 @@ state.json
 .wechat-ops-mcp/
 outbox/
 tmp_assets/
-workflows/
+/workflows/
 
 # Editor / OS
 .idea/
