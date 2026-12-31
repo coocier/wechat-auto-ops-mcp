@@ -38,6 +38,26 @@ def compile_workflows(store, paths, base_url=None, archetypes=None):
         json.dump({"mcpServers": mcp_servers}, f, ensure_ascii=False, indent=2)
     generated.append(mcp_json_path)
 
+    # 1b. OpenCode native opencode.json local MCP snippet
+    opencode_mcp = {}
+    for acct in accounts:
+        aid = acct["account_id"]
+        opencode_mcp[f"wechat-ops-{aid}"] = {
+            "type": "local",
+            "command": [python_bin, "-m", "wechat_ops_mcp", "serve", "--stdio", "--account", aid],
+            "enabled": True,
+            "environment": {"WECHAT_OPS_HOME": paths.home_dir},
+        }
+    opencode_json_path = os.path.join(clients_dir, "opencode-mcp.json")
+    with open(opencode_json_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {"$schema": "https://opencode.ai/config.json", "mcp": opencode_mcp},
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+    generated.append(opencode_json_path)
+
     # 2. Muse cloud-host direct install guide (Archetype A: NO HTTPS domain required)
     muse_lines = [
         "# Muse 云主机直装指南（无需 HTTPS 域名）",

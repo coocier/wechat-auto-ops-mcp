@@ -1,217 +1,149 @@
-"""Unified `wechat-ops` CLI: setup, add-account, serve, doctor, flush, export-workflows, rules."""
+"""Unified `wechat-ops` CLI: init, apply, set-secret, add-account, serve, doctor, flush, rules."""
 import argparse
 import getpass
 import json
 import os
-import re
 import sys
 
 from . import __version__
 from .account_store import AccountStore, validate_account_id
+from .config_template import (
+    ConfigValidationError,
+    DEFAULT_CONFIG_FILENAME,
+    apply_config_file,
+    init_config_workspace,
+)
 from .doctor import format_doctor_report, run_doctor
 from .mcp_server import create_http_server, run_stdio
-from .paths import (
-    VALID_HOST_ARCHETYPES,
-    VALID_INFRA_TIERS,
-    WorkspacePaths,
-)
-from .presets import list_presets
+from .paths import VALID_HOST_ARCHETYPES, WorkspacePaths
 from .rule_manager import RuleManager
 from .wechat_client import WeChatClient, WeChatIPWhitelistError
 from .workflow_compiler import compile_workflows
 
 
-def _slugify(name):
-    cleaned = re.sub(r"[^a-z0-9_-]+", "-", (name or "").lower()).strip("-_")
-    return cleaned or "account-1"
+def _print_init_result(res):
+    print(f"=== wechat-auto-ops-mcp v{__version__} 配置模板已就绪 ===")
+    cfg_label = {"created": "已生成", "overwritten": "已覆盖", "exists": "已存在（未覆盖）"}[res["config_action"]]
+    sec_label = {"created": "已生成（0600）", "exists": "已存在（未覆盖）"}[res["secrets_action"]]
+    print(f"- 配置文件（{cfg_label}）：{res['config_path']}")
+    print(f"- 密钥模板（{sec_label}）：{res['secrets_path']}")
+    print("\n下一步（可随时中断保存，全部填完后再应用）：")
+    print(f"  1. 打开并编辑配置文件：{res['config_path']}")
+    print("     （每个字段都写明了是否必填、全部候选项与示例）")
+    print("  2. 如需直推微信草稿箱或使用服务端生图，安全录入密钥（不经过 AI 对话）：")
+    print("     wechat-ops set-secret --account <account_id>")
+    print("  3. 一次校验并生效（L0 无服务器模式可加 --offline）：")
+    print(f"     wechat-ops apply {res['config_path']} --offline")
 
 
-def _ask(prompt, default=""):
-    suffix = f" [{default}]" if default else ""
+def _cmd_init(args, paths):
+    res = init_config_workspace(paths, output_path=args.output, force=args.force)
+    _print_init_result(res)
+    return 0
+
+
+def _cmd_apply(args, paths):
+    cfg_path = args.config_file or os.path.join(paths.home_dir, DEFAULT_CONFIG_FILENAME)
     try:
-        val = input(f"{prompt}{suffix}: ").strip()
-    except EOFError:
-        return default
-    return val if val else default
+        res = apply_config_file(cfg_path, paths, dry_run=args.dry_run, offline=args.offline)
+    except ConfigValidationError as exc:
+        print(f"配置校验失败（共 {len(exc.errors)} 处问题，请一次改完后重试）：", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  [ERROR] {err}", file=sys.stderr)
+        for warn in exc.warnings:
+            print(f"  [WARN]  {warn}", file=sys.stderr)
+        return 1
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+
+    if res["dry_run"]:
+        print(f"=== dry-run 预览（未写入磁盘）：{res['config_path']} ===")
+        print(f"- infra_tier: {res['global_config']['infra_tier']}")
+        print(f"- host_archetypes: {', '.join(res['global_config']['host_archetypes'])}")
+        for acct in res["accounts"]:
+            print(f"- [{acct['action']}] {acct['account_id']}（{acct['name']}）")
+        for warn in res["warnings"]:
+            print(f"[WARN] {warn}")
+        print("\n校验通过。移除 `--dry-run` 后执行即可生效。")
+        return 0
+
+    print(f"=== 已应用配置：{res['config_path']} ===")
+    for acct in res["accounts"]:
+        act_cn = "已创建" if acct["action"] == "created" else "已更新"
+        print(f"- {act_cn}账号：{acct['account_id']}（{acct['name']}） -> {acct['path']}")
+    for warn in res["warnings"]:
+        print(f"[WARN] {warn}")
+    print(f"- 已编译 {len(res['workflows']['files'])} 份平台配置与提示词：{res['workflows']['workflows_dir']}")
+    print("\n" + format_doctor_report(res["doctor"]))
+    return 0 if res["doctor"]["ok"] else 1
 
 
-def _ask_choice(prompt, options, default_idx=1):
-    print(f"\n{prompt}")
-    for idx, (key, label) in enumerate(options, 1):
-        print(f"  {idx}. {label} ({key})")
-    raw = _ask("请输入编号", str(default_idx))
-    try:
-        i = int(raw)
-        if 1 <= i <= len(options):
-            return options[i - 1][0]
-    except ValueError:
-        for key, _ in options:
-            if raw == key:
-                return key
-    return options[default_idx - 1][0]
+def _cmd_set_secret(args, paths):
+    paths.ensure_dirs()
+    sec_data = paths.load_secrets()
+    updated = []
+
+    if args.account:
+        aid = validate_account_id(args.account)
+        cur = dict(sec_data["accounts"].get(aid) or {})
+        appid = args.appid if args.appid is not None else cur.get("appid", "")
+        if not appid or appid.startswith("wx_REPLACE_WITH_"):
+            appid = input(f"请输入【{aid}】的 WeChat AppID: ").strip()
+        if not appid:
+            print("错误：AppID 不能为空", file=sys.stderr)
+            return 1
+
+        if args.secret_stdin:
+            secret = sys.stdin.readline().strip()
+        else:
+            secret = getpass.getpass(f"请输入【{aid}】的 WeChat AppSecret（隐藏输入）: ").strip()
+        if not secret:
+            secret = cur.get("secret", "")
+        if not secret:
+            print("错误：AppSecret 不能为空", file=sys.stderr)
+            return 1
+
+        entry = dict(cur)
+        entry["appid"] = appid
+        entry["secret"] = secret
+        if args.relay_token is not None:
+            entry["relay_token"] = args.relay_token
+        sec_data["accounts"][aid] = entry
+        updated.append(f"公众号凭证({aid})")
+
+    if args.image_provider:
+        pname = args.image_provider.strip()
+        if not pname:
+            print("错误：--image-provider 不能为空", file=sys.stderr)
+            return 1
+        if args.secret_stdin and not args.account:
+            api_key = sys.stdin.readline().strip()
+        else:
+            api_key = getpass.getpass(f"请输入生图 Provider【{pname}】的 API Key（隐藏输入）: ").strip()
+        if not api_key:
+            print("错误：API Key 不能为空", file=sys.stderr)
+            return 1
+        sec_data["image_providers"][pname] = {"api_key": api_key}
+        updated.append(f"生图Key({pname})")
+
+    if not updated:
+        print("请指定 `--account <account_id>` 或 `--image-provider <provider_name>`", file=sys.stderr)
+        return 1
+
+    paths.save_secrets(sec_data)
+    print(f"已安全写入 0600 凭证文件（{paths.secrets_file}）：{', '.join(updated)}")
+    return 0
 
 
 def _cmd_setup(args, paths):
-    paths.ensure_dirs()
-    store = AccountStore(paths=paths)
-    gcfg = paths.load_global_config()
-    sec_data = paths.load_secrets()
-
-    print(f"=== wechat-auto-ops-mcp v{__version__} 交互式初始化向导 ===")
-    print(f"数据目录：{paths.home_dir}（与代码仓库分离，升级不丢配置）")
-
-    # Step 1: Infra tier & host archetypes & optional image_gen
-    tier = _ask_choice(
-        "第 1 步：你手头有固定 IP 的云服务器吗？选择部署档位：",
-        [
-            ("L0_local_export", "L0 免 API 成品包模式（0 服务器，自动写稿/生图并导出本地成品包）"),
-            ("L1_local_direct", "L1 本机直连 + Outbox 抗断连（0 服务器，家宽 IP 偶变自动暂存不丢稿）"),
-            ("L2_proxy", "L2 本机 + 静态出口代理（0 运维，白名单固定不变）"),
-            ("L3_ssh_bridge", "L3 SSH 桥接自有固定 IP 云服务器（推荐 Muse 云主机，免域名/免 Nginx/AppSecret 不进 Muse）"),
-            ("L3_cloud_direct", "L3 固定 IP 云服务器直连（适合 Gemini 定时任务等需要公网 HTTPS 的 7x24 云端沙盒）"),
-            ("L3_relay", "L3 本地 MCP + 云服务器无状态 Nginx relay 中转"),
-        ],
-        default_idx=2,
-    )
-    gcfg["infra_tier"] = tier
-
-    if tier == "L2_proxy":
-        gcfg["wechat_proxy_url"] = _ask("请输入静态代理地址（如 http://user:pass@ip:port）", gcfg.get("wechat_proxy_url", ""))
-    elif tier == "L3_ssh_bridge":
-        sb = dict(gcfg.get("ssh_bridge") or {})
-        sb["host"] = _ask("请输入自有固定 IP 云服务器地址（IP 或域名）", sb.get("host", ""))
-        sb["user"] = _ask("SSH 用户名", sb.get("user", "root"))
-        port_raw = _ask("SSH 端口", str(sb.get("port", 22)))
-        sb["port"] = int(port_raw) if port_raw.isdigit() else 22
-        sb["key_path"] = _ask("SSH 私钥路径（留空使用默认 ~/.ssh/）", sb.get("key_path", ""))
-        gcfg["ssh_bridge"] = sb
-        print("提示：请确保已在固定 IP 服务器上存放 0600 权限的 secrets/mcp_accounts.json，并将该服务器 IP 加入微信白名单。")
-    elif tier == "L3_relay":
-        gcfg["wechat_api_base"] = _ask("请输入中转服务地址（如 https://wx-relay.example.com）", gcfg.get("wechat_api_base", ""))
-
-    arch_raw = _ask(
-        "目标运行拓扑/宿主（可多选逗号分隔）\n"
-        "  [拓扑1-同机直连，免HTTPS域名] muse(云主机直装) / computer_use(Gemini本机授权) / local_agent(本地IDE/Agent)\n"
-        "  [拓扑2-纯云端沙盒，需HTTPS域名] cloud_remote / gemini(未开Computer Use的网页定时任务)",
-        ",".join(gcfg.get("host_archetypes") or ["muse"]),
-    )
-    archetypes = [a.strip() for a in arch_raw.split(",") if a.strip() in VALID_HOST_ARCHETYPES]
-    gcfg["host_archetypes"] = archetypes or ["muse"]
-
-    if any(a in ("cloud_remote", "gemini") for a in gcfg["host_archetypes"]) or tier == "L3_cloud_direct":
-        gcfg["base_url"] = _ask(
-            "远程 MCP 对外 HTTPS 域名（仅拓扑2纯云端沙盒必填；Muse 云主机 / Gemini Computer Use / 本地 Agent 可留空）",
-            gcfg.get("base_url", ""),
-        )
-
-    enable_ig = _ask("是否启用服务端 generate_image（推荐 Gemini 网页端/纯云端沙盒用户，彻底避免 Base64 超限）？(y/N)", "n").lower()
-    if enable_ig in ("y", "yes"):
-        prov_type = _ask_choice(
-            "选择生图 API 适配器：",
-            [
-                ("openai_compat", "OpenAI Images 兼容接口（含各类中转/聚合）"),
-                ("gemini", "Google Gemini / Imagen 官方 REST API"),
-            ],
-            default_idx=1,
-        )
-        default_base = "https://api.openai.com/v1" if prov_type == "openai_compat" else "https://generativelanguage.googleapis.com"
-        default_model = "gpt-image-1" if prov_type == "openai_compat" else "gemini-2.5-flash-image"
-        prov_name = _ask("Provider 别名", "openai" if prov_type == "openai_compat" else "gemini")
-        base_url = _ask("API Base URL", default_base)
-        model = _ask("模型名", default_model)
-        gcfg["image_gen"] = {
-            "enabled": True,
-            "default_provider": prov_name,
-            "providers": {prov_name: {"type": prov_type, "base_url": base_url, "model": model}},
-        }
-        api_key = getpass.getpass(f"请输入 {prov_name} API Key（隐藏输入，直接回车可稍后填）: ").strip()
-        if api_key:
-            sec_data["image_providers"][prov_name] = {"api_key": api_key}
-
-    paths.save_global_config(gcfg)
-
-    # Step 2-5: Loop for N accounts
-    count_str = _ask("\n第 2 步：你打算配置几个公众号？", "1")
-    try:
-        num_accounts = max(1, min(int(count_str), 20))
-    except ValueError:
-        num_accounts = 1
-
-    preset_opts = [(p["id"], f"{p['name']} - {p['summary']}") for p in list_presets()]
-    default_img_policy = "server_generate" if gcfg["image_gen"].get("enabled") else (
-        "local_file" if gcfg["host_archetypes"] == ["local_agent"] else "host_native"
-    )
-
-    for idx in range(1, num_accounts + 1):
-        print(f"\n--- 配置第 {idx}/{num_accounts} 个公众号 ---")
-        name = _ask("公众号显示名称", f"示例公众号{idx}")
-        aid_raw = _ask("account_id（小写英文/数字/-/_）", _slugify(name) if name.isascii() else f"account-{idx}")
-        aid = validate_account_id(aid_raw)
-        preset_id = _ask_choice("选择行业预设包：", preset_opts, default_idx=1)
-        desc = _ask("公众号一句话简介（留空使用预设默认）", "")
-        audience = _ask("目标读者（留空使用预设默认）", "")
-        forbidden = _ask("明确不写的话题/红线（留空使用预设默认）", "")
-
-        modes_raw = _ask("内容形态（tietu / article / tietu,article）", "tietu,article")
-        persona = _ask("语气人设（留空使用预设默认）", "")
-        img_policy = _ask_choice(
-            "配图/生图策略：",
-            [
-                ("host_native", "宿主内置生图（Muse 云主机 --stdio 直装可直传磁盘路径，远程 HTTP 优先直链）"),
-                ("server_generate", "服务端 generate_image → asset://（推荐纯云端沙盒）"),
-                ("local_file", "本地路径直读（仅限 --stdio 本地工具）"),
-                ("manual_photo", "人工实拍/自有图库"),
-            ],
-            default_idx=["host_native", "server_generate", "local_file", "manual_photo"].index(default_img_policy) + 1,
-        )
-
-        custom_sources = _ask("自定义信源（逗号分隔URL/名称，留空保留预设推荐信源）", "")
-        regions_raw = _ask("重点关注地域（可选，逗号分隔，如 成都,川西）", "")
-        sched = _ask_choice(
-            "发布节奏：",
-            [("shifts", "固定早晚班次"), ("weekly", "周更模式"), ("adhoc", "按需触发")],
-            default_idx=1,
-        )
-        collections_raw = _ask("固定合集名（可选，逗号分隔）", "")
-
-        cfg = {
-            "account_id": aid,
-            "name": name,
-            "preset": preset_id,
-            "description": desc,
-            "audience": audience,
-            "forbidden_topics": forbidden,
-            "content_modes": [m.strip() for m in modes_raw.split(",") if m.strip()],
-            "persona": persona,
-            "image_policy": img_policy,
-            "focus_regions": [r.strip() for r in regions_raw.split(",") if r.strip()],
-            "schedule_mode": sched,
-            "collections": [c.strip() for c in collections_raw.split(",") if c.strip()],
-            "workflow_targets": gcfg["host_archetypes"],
-        }
-        if custom_sources:
-            cfg["sources"] = [s.strip() for s in custom_sources.split(",") if s.strip()]
-        res = store.upsert_account_config(cfg)
-        print(f"已{('创建' if res['action'] == 'created' else '更新')}账号档案：{res['path']}")
-
-        if tier not in ("L0_local_export", "L3_ssh_bridge"):
-            appid = _ask(f"请输入【{name}】的 WeChat AppID（留空稍后录入）", "")
-            if appid:
-                secret = getpass.getpass(f"请输入【{name}】的 WeChat AppSecret（隐藏输入）: ").strip()
-                if secret:
-                    sec_data["accounts"][aid] = {"appid": appid, "secret": secret}
-        elif tier == "L3_ssh_bridge":
-            print(f"已跳过本机录入：请仅在固定 IP 云服务器上为 `{aid}` 配置 AppID/AppSecret。")
-
-    if sec_data["accounts"] or sec_data["image_providers"]:
-        paths.save_secrets(sec_data)
-        print(f"\n凭证已安全写入 0600 文件：{paths.secrets_file}")
-
-    wf = compile_workflows(store, paths)
-    print(f"\n已编译 {len(wf['files'])} 份自动化发布流产物到：{wf['workflows_dir']}")
-
-    report = run_doctor(paths, offline=args.offline, check_rules=True)
-    print("\n" + format_doctor_report(report))
+    """Non-blocking compatibility entrypoint pointing users to the template-first flow."""
+    if args.config:
+        ns = argparse.Namespace(config_file=args.config, dry_run=args.dry_run, offline=args.offline)
+        return _cmd_apply(ns, paths)
+    print("提示：`wechat-ops setup` 已从命令行逐步问答升级为「脱敏配置模板 + 一次校验生效」。")
+    res = init_config_workspace(paths, output_path=args.output, force=args.force)
+    _print_init_result(res)
     return 0
 
 
@@ -418,8 +350,28 @@ def main(argv=None):
     parser.add_argument("--home", default=None, help="Override WECHAT_OPS_HOME directory")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_setup = sub.add_parser("setup", help="5-step interactive onboarding wizard")
-    p_setup.add_argument("--offline", action="store_true", help="Skip online IP/WeChat probes at end")
+    p_init = sub.add_parser("init", help="Generate desensitized YAML config template and 0600 secrets template")
+    p_init.add_argument("--output", default=None, help="Custom output path for wechat-ops.yaml")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing config template (never overwrites secrets)")
+
+    p_apply = sub.add_parser("apply", help="Validate and idempotently apply wechat-ops.yaml")
+    p_apply.add_argument("config_file", nargs="?", default=None, help="Path to wechat-ops.yaml (default: $WECHAT_OPS_HOME/wechat-ops.yaml)")
+    p_apply.add_argument("--dry-run", action="store_true", help="Validate and preview changes without writing disk")
+    p_apply.add_argument("--offline", action="store_true", help="Skip online IP/WeChat probes after applying")
+
+    p_sec = sub.add_parser("set-secret", help="Safely write a WeChat or image-provider secret into 0600 storage")
+    p_sec.add_argument("--account", default=None, help="Target account_id")
+    p_sec.add_argument("--appid", default=None, help="WeChat AppID")
+    p_sec.add_argument("--relay-token", default=None, help="Optional L3_relay X-Relay-Token")
+    p_sec.add_argument("--image-provider", default=None, help="Image provider alias matching config.json")
+    p_sec.add_argument("--secret-stdin", action="store_true", help="Read secret/api_key from stdin (for non-interactive automation)")
+
+    p_setup = sub.add_parser("setup", help="Compatibility alias: init template or apply --config")
+    p_setup.add_argument("--config", default=None, help="Apply an existing config file directly")
+    p_setup.add_argument("--output", default=None, help="Custom output path when generating template")
+    p_setup.add_argument("--force", action="store_true", help="Overwrite existing template")
+    p_setup.add_argument("--dry-run", action="store_true", help="Preview only when used with --config")
+    p_setup.add_argument("--offline", action="store_true", help="Skip online probes when used with --config")
 
     p_add = sub.add_parser("add-account", help="Create or update an account non-interactively")
     p_add.add_argument("account_id")
@@ -453,7 +405,7 @@ def main(argv=None):
     p_fl.add_argument("--account", default=None)
     p_fl.add_argument("--job-id", default=None)
 
-    p_wf = sub.add_parser("export-workflows", help="Compile workflow bundles for both topologies")
+    p_wf = sub.add_parser("export-workflows", help="Compile workflow bundles for configured host archetypes")
     p_wf.add_argument("--base-url", default="")
     p_wf.add_argument("--archetypes", default="")
 
@@ -513,6 +465,9 @@ def main(argv=None):
     paths = WorkspacePaths(home_dir=args.home)
 
     handlers = {
+        "init": _cmd_init,
+        "apply": _cmd_apply,
+        "set-secret": _cmd_set_secret,
         "setup": _cmd_setup,
         "add-account": _cmd_add_account,
         "serve": _cmd_serve,

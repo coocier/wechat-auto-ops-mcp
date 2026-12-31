@@ -7,6 +7,7 @@ PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(PACKAGE_DIR, "assets")
 BUILTIN_SHARED_DIR = os.path.join(ASSETS_DIR, "shared")
 BUILTIN_PRESETS_DIR = os.path.join(ASSETS_DIR, "presets")
+BUILTIN_TEMPLATES_DIR = os.path.join(ASSETS_DIR, "templates")
 
 DEFAULT_HOME = os.path.join(os.path.expanduser("~"), ".wechat-ops-mcp")
 

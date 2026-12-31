@@ -26,7 +26,7 @@ from . import __version__
 from .account_store import AccountStore, validate_account_id
 from .image_gen import AssetStore, ImageGenerator
 from .outbox import OutboxStore
-from .paths import WorkspacePaths, now_str
+from .paths import VALID_HOST_ARCHETYPES, WorkspacePaths, now_str
 from .presets import list_presets
 from .rule_manager import RuleManager
 from .wechat_client import WeChatClient
@@ -73,12 +73,12 @@ TOOL_SPECS = [
     ),
     (
         "compile_automation_workflows",
-        "根据全部已建档账号编译三类宿主原型（muse/gemini/local_agent）的自动化发布流产物",
+        "根据全部已建档账号编译各宿主原型（muse/computer_use/local_agent/cloud_remote/gemini）的自动化发布流产物",
         {
             "base_url": {"type": "string", "description": "可选：远程 MCP 对外 HTTPS 域名"},
             "archetypes": {
                 "type": "array",
-                "items": {"type": "string", "enum": ["muse", "gemini", "local_agent"]},
+                "items": {"type": "string", "enum": list(VALID_HOST_ARCHETYPES)},
                 "description": "可选：目标宿主原型列表",
             },
         },
@@ -144,7 +144,7 @@ TOOL_SPECS = [
         "动态生成指定公众号的完整执行指令",
         {
             "shift": {"type": "string", "description": "班次键名（仅 shifts 模式生效）"},
-            "host_archetype": {"type": "string", "enum": ["muse", "gemini", "local_agent"]},
+            "host_archetype": {"type": "string", "enum": list(VALID_HOST_ARCHETYPES)},
         },
         [],
         "account",
@@ -325,7 +325,7 @@ class MCPDispatcher:
                     {
                         "status": "unconfigured",
                         "accounts": [],
-                        "next_step": "尚未配置任何公众号。请先调用 list_domain_presets 查看行业模板，并通过逐题采访收集信息后调用 upsert_account_config 建档（或在终端运行 `wechat-ops setup`）。",
+                        "next_step": "尚未配置任何公众号。推荐先运行 `wechat-ops init` 生成脱敏模板 `wechat-ops.yaml` 离线填妥后执行 `wechat-ops apply`；如希望在对话中起草，请先调用 list_domain_presets 再调用 upsert_account_config。",
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -359,6 +359,8 @@ class MCPDispatcher:
                     "image_gen_enabled": bool((gcfg.get("image_gen") or {}).get("enabled")),
                     "readonly_config": self.readonly_config,
                     "home_dir": self.paths.home_dir,
+                    "config_template_path": os.path.join(self.paths.home_dir, "wechat-ops.yaml"),
+                    "config_template_exists": os.path.isfile(os.path.join(self.paths.home_dir, "wechat-ops.yaml")),
                     "accounts": summary,
                     "workflows_compiled": os.path.isfile(os.path.join(self.paths.workflows_dir, "SUMMARY.md")),
                 },
@@ -409,7 +411,8 @@ class MCPDispatcher:
                     "account_id": res["account_id"],
                     "action": res["action"],
                     "path": res["path"],
-                    "note": "档案已保存并校验通过。凭证 AppSecret 切勿发在对话中，请使用 `wechat-ops setup` 或 `/setup/secrets` 录入。",
+                    "note": "档案已保存并校验通过。凭证 AppSecret 切勿发在对话中，请运行 `wechat-ops set-secret --account "
+                    f"{res['account_id']}` 或使用带口令的 `/setup/secrets` 录入。",
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -627,9 +630,8 @@ class MCPDispatcher:
             pv = params.get("protocolVersion") or "2025-03-26"
             if not self.store.list_accounts():
                 scope_tip = (
-                    "当前为 0 账号冷启动状态：先调用 list_domain_presets，"
-                    "再以每次 1-2 题的交互方式向用户确认公众号信息、形态、信源与节奏，"
-                    "最后调用 upsert_account_config 与 compile_automation_workflows。"
+                    "当前为 0 账号冷启动状态：推荐先引导用户运行 `wechat-ops init` 编辑 `wechat-ops.yaml` 后执行 `wechat-ops apply`；"
+                    "若用户希望在对话中起草，可先调用 list_domain_presets 再调用 upsert_account_config 与 compile_automation_workflows。"
                 )
             elif bound_account:
                 scope_tip = f"当前端点已锁定公众号 {bound_account}。"
@@ -686,7 +688,7 @@ class MCPDispatcher:
                                 "role": "user",
                                 "content": {
                                     "type": "text",
-                                    "text": "请先调用 onboarding_status 和 list_domain_presets，然后每次只问我 1-2 个问题，帮我配置公众号并生成自动化发布流。记住不要向我索取 AppSecret 或 API Key。",
+                                    "text": "请先调用 onboarding_status 和 list_domain_presets，然后优先引导我使用 `wechat-ops init` 填写 `wechat-ops.yaml` 模板（或在对话里帮我起草配置并调用 upsert_account_config）。不要向我索取 AppSecret 或 API Key。",
                                 },
                             }
                         ]

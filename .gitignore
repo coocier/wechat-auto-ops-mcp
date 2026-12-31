@@ -22,6 +22,8 @@ state.json
 outbox/
 tmp_assets/
 /workflows/
+wechat-ops.yaml
+wechat-ops.yml
 
 # Editor / OS
 .idea/

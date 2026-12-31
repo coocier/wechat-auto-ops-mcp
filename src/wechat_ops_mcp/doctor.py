@@ -5,7 +5,7 @@ import urllib.request
 
 from .account_store import AccountStore
 from .rule_manager import RuleManager
-from .wechat_client import WeChatClient, WeChatIPWhitelistError
+from .wechat_client import WeChatClient, WeChatIPWhitelistError, _is_placeholder_secret
 
 
 def _probe_egress_ip(timeout=6):
@@ -41,7 +41,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
     if os.path.isdir(paths.home_dir):
         add("workspace", "PASS", f"数据目录就绪：{paths.home_dir}（档位：{tier}）")
     else:
-        add("workspace", "WARN", f"数据目录尚未创建：{paths.home_dir}（运行 `wechat-ops setup` 初始化）")
+        add("workspace", "WARN", f"数据目录尚未创建：{paths.home_dir}（运行 `wechat-ops init` 生成配置模板）")
 
     # 2. Accounts & schema validation (0-account cold start is WARN, not FAIL)
     accounts = store.list_accounts()
@@ -49,7 +49,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
         add(
             "accounts",
             "WARN",
-            "当前为 0 账号冷启动状态。请运行 `wechat-ops setup` 或在对话中调用 `upsert_account_config` 完成建档。",
+            "当前为 0 账号冷启动状态。请运行 `wechat-ops init` 编辑 `wechat-ops.yaml` 后执行 `wechat-ops apply`（或调用 `upsert_account_config`）。",
         )
     else:
         valid_ok, _, per = store.validate_all(allow_empty=True)
@@ -59,13 +59,32 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
             bad = {k: v["errors"] for k, v in per.items() if v["errors"]}
             add("accounts", "FAIL", f"账号校验失败：{bad}")
 
-    # 3. Secrets file permissions (0600)
+    # 3. Secrets file permissions (0600) and placeholder detection
     if os.path.isfile(paths.secrets_file):
         mode = stat.S_IMODE(os.stat(paths.secrets_file).st_mode)
         if mode & 0o077:
             add("secrets_perm", "WARN", f"凭证文件权限过宽（{oct(mode)}），建议执行 `chmod 600 {paths.secrets_file}`")
         else:
-            add("secrets_perm", "PASS", f"凭证文件权限安全（{oct(mode)}）：{paths.secrets_file}")
+            placeholder_accts = []
+            if tier not in ("L0_local_export", "L3_ssh_bridge") and accounts:
+                try:
+                    sec_accts = paths.load_secrets().get("accounts") or {}
+                    targets = [a for a in accounts if not account_filter or a["account_id"] == account_filter]
+                    for a in targets:
+                        aid = a["account_id"]
+                        raw = sec_accts.get(aid) or {}
+                        if _is_placeholder_secret(raw.get("appid")) or _is_placeholder_secret(raw.get("secret")):
+                            placeholder_accts.append(aid)
+                except Exception:
+                    pass
+            if placeholder_accts:
+                add(
+                    "secrets_perm",
+                    "WARN",
+                    f"凭证文件权限安全（{oct(mode)}），但以下账号仍为占位符：{', '.join(placeholder_accts)}（运行 `wechat-ops set-secret --account <id>` 录入真实凭证）",
+                )
+            else:
+                add("secrets_perm", "PASS", f"凭证文件权限安全（{oct(mode)}）：{paths.secrets_file}")
     elif tier == "L0_local_export":
         add("secrets_perm", "PASS", "L0 免 API 模式无需微信凭证文件")
     elif tier == "L3_ssh_bridge":
@@ -75,7 +94,7 @@ def run_doctor(paths, offline=False, check_rules=False, account_filter=None):
         else:
             add("secrets_perm", "WARN", "L3_ssh_bridge 模式尚未配置 ssh_bridge.host")
     else:
-        add("secrets_perm", "WARN", f"尚未创建凭证文件：{paths.secrets_file}（L1-L3 模式需通过 `wechat-ops setup` 或 `/setup/secrets` 录入）")
+        add("secrets_perm", "WARN", f"尚未创建凭证文件：{paths.secrets_file}（L1-L3 模式请运行 `wechat-ops set-secret --account <id>` 或访问 `/setup/secrets` 录入）")
 
     # 4. Egress IP probe
     if offline:

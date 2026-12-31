@@ -124,6 +124,13 @@ class WeChatIPWhitelistError(RuntimeError):
         self.detected_ip = detected_ip
 
 
+def _is_placeholder_secret(val):
+    s = str(val or "").strip().lower()
+    if not s:
+        return True
+    return any(m in s for m in ("replace_with_", "your_", "wx_example", "wx000000"))
+
+
 class WeChatClient:
     def __init__(
         self,
@@ -199,6 +206,11 @@ class WeChatClient:
         secret = str(raw.get("secret") or "").strip()
         if not appid or not secret:
             raise RuntimeError("公众号凭证缺少 appid 或 secret")
+        if _is_placeholder_secret(appid) or _is_placeholder_secret(secret):
+            raise RuntimeError(
+                "检测到尚未替换的模板占位凭证（如 wx_REPLACE_WITH_YOUR_APPID）。"
+                "请运行 `wechat-ops set-secret --account <account_id>` 或直接编辑 `0600` 权限的 `secrets/mcp_accounts.json`。"
+            )
         gcfg = self.paths.load_global_config()
         default_api_base = os.environ.get("WECHAT_API_BASE") or gcfg.get("wechat_api_base") or DEFAULT_WX_API_BASE
         default_proxy = os.environ.get("WECHAT_PROXY_URL") if "WECHAT_PROXY_URL" in os.environ else gcfg.get("wechat_proxy_url", "")
@@ -220,7 +232,8 @@ class WeChatClient:
         if account_id not in accounts_map:
             raise RuntimeError(
                 f"凭证文件 {os.path.basename(self.paths.secrets_file)} 中未找到账号 {account_id}。"
-                "请运行 `wechat-ops setup` 或访问带授权口令的 `/setup/secrets` 录入（切勿在聊天框发送 AppSecret）。"
+                "请运行 `wechat-ops set-secret --account "
+                f"{account_id}` 或访问带授权口令的 `/setup/secrets` 录入（切勿在聊天框发送 AppSecret）。"
             )
         return self._normalize_creds(accounts_map[account_id])
 

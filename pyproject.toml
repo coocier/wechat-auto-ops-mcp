@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wechat-auto-ops-mcp"
 version = "1.0.0"
-description = "Open-source multi-account WeChat Official Account operations & draft-only MCP server with interactive onboarding, L0-L3 deployment ladder, unified ImageRef, and 3-layer rule iteration."
+description = "Open-source multi-account WeChat Official Account operations & draft-only MCP server with declarative config template, L0-L3 deployment ladder, unified ImageRef, and 3-layer rule iteration."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.9"
@@ -36,4 +36,6 @@ wechat_ops_mcp = [
   "assets/shared/templates/*.md",
   "assets/shared/templates/logs/*.md",
   "assets/presets/*.json",
+  "assets/templates/*.yaml",
+  "assets/templates/*.json",
 ]

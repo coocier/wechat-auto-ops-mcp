@@ -244,7 +244,7 @@ class AccountStore:
                 raise ValueError(f"账号不存在或缺少 profile.md: {aid}")
             return aid
         if not self.list_accounts():
-            raise ValueError("当前尚未配置任何公众号；请先运行 `wechat-ops setup` 或调用 `upsert_account_config` 完成建档")
+            raise ValueError("当前尚未配置任何公众号；请先运行 `wechat-ops init` 填写模板后执行 `wechat-ops apply`，或调用 `upsert_account_config` 完成建档")
         raise ValueError("缺少必填参数 account_id；请先调用 list_accounts 查看已配置的公众号")
 
     def get_account_profile(self, account_id):
