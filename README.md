@@ -25,8 +25,31 @@
 
 ## 快速体验核心 MCP（3 步）
 
+通过 PyPI 免 clone 启动（推荐，适用于 Cursor / Cherry Studio / OpenCode / Claude Code / Claude Desktop 等所有标准 MCP 客户端）：
+
 ```bash
-git clone <YOUR_GITHUB_REPO_URL> wechat-auto-ops-mcp
+pip install wechat-auto-ops-mcp
+# 或免安装直接运行（需安装 uv）：
+uvx wechat-auto-ops-mcp serve
+```
+
+通用 MCP 客户端 JSON 配置示例：
+
+```json
+{
+  "mcpServers": {
+    "wechat-auto-ops": {
+      "command": "uvx",
+      "args": ["wechat-auto-ops-mcp", "serve"]
+    }
+  }
+}
+```
+
+从源码安装（开发调试）：
+
+```bash
+git clone https://github.com/coocier/wechat-auto-ops-mcp.git
 cd wechat-auto-ops-mcp
 pip install -e .
 

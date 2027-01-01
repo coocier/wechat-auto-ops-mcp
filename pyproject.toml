@@ -8,6 +8,7 @@ version = "1.0.0"
 description = "Core stdio MCP server for multi-account WeChat Official Account draft operations, paired with a Muse-only automation pipeline."
 readme = "README.md"
 license = {text = "MIT"}
+authors = [{name = "coocier"}]
 requires-python = ">=3.9"
 dependencies = []
 keywords = ["wechat", "mcp", "model-context-protocol", "automation", "draft"]
@@ -22,9 +23,15 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
 ]
 
+[project.urls]
+Homepage = "https://github.com/coocier/wechat-auto-ops-mcp"
+Repository = "https://github.com/coocier/wechat-auto-ops-mcp"
+Issues = "https://github.com/coocier/wechat-auto-ops-mcp/issues"
+
 [project.scripts]
 wechat-ops = "wechat_ops_mcp.cli:main"
 wechat-ops-mcp = "wechat_ops_mcp.mcp_server:main"
+wechat-auto-ops-mcp = "wechat_ops_mcp.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
