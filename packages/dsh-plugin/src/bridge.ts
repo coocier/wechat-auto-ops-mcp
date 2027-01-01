@@ -185,7 +185,7 @@ export class WeChatOpsBridge {
     this.initPromise = this.request('initialize', {
       protocolVersion: DEFAULT_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'dsh-wechat-ops', version: '0.1.0' },
+      clientInfo: { name: 'dsh-wechat-ops', version: '0.1.1' },
     }).then(() => {
       this.notify('notifications/initialized', {})
     }).catch(async (err: unknown) => {

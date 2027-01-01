@@ -5,7 +5,7 @@ DeepSeek Harness (`dsh`) plugin for multi-account WeChat Official Account draft 
 - **Draft-only red line**: creates `newspic` / `news` drafts or exports local review bundles to `outbox/`. Never publishes or deletes drafts.
 - **No plaintext secrets**: `cordis.patch.yml` never stores `AppSecret`, `access_token`, or image API keys. Keep credentials strictly in the `0600` local file (`wechat-ops set-secret`) or on your fixed-IP SSH bridge host.
 - **Single source of truth**: bundles `src/wechat_ops_mcp/` directly inside the npm package. Zero `pip install` needed on user machines.
-- **Context budget control**: splits all 33 tools into 4 toggleable groups (`core`, `guides`, `logs`, `ruleIteration`, with `ruleIteration` off by default).
+- **Context budget control**: splits all 33 tools into 4 toggleable groups (`core`, `guides`, `logs`, `ruleIteration`, all enabled by default and toggleable off to save context).
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ All options are declared with `@deepseek-ai/schemastery` so DSH renders a native
 | `toolGroups.core` | `true` | 14 core onboarding, rules, drafting, image, and Outbox tools |
 | `toolGroups.guides` | `true` | 6 profile, manual, source, shared skill, and de-AI-ification tools |
 | `toolGroups.logs` | `true` | 8 daily/analysis/topic/pending log tools |
-| `toolGroups.ruleIteration` | `false` | 5 rule update, diff learning, history, rollback, and audit tools |
+| `toolGroups.ruleIteration` | `true` | 5 rule update, diff learning, history, rollback, and audit tools |
 | `enableGuidance` | `true` | Injects concise SOP and safety red lines when `@deepseek-ai/dsh-system-prompt` is loaded |
 | `enableScheduleGuidance` | `true` | Adds scheduling tips for pairing with `@deepseek-ai/dsh-schedule` |
 | `requestTimeoutMs` | `60000` | Per-tool MCP request timeout in milliseconds |
@@ -60,7 +60,7 @@ Example override in `~/.dsh/profiles/web/cordis.patch.yml` (remember DSH patches
       core: true
       guides: true
       logs: true
-      ruleIteration: false
+      ruleIteration: true
 ```
 
 ## Pairing with `@deepseek-ai/dsh-schedule`

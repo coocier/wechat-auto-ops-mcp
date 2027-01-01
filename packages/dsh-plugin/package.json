@@ -1,6 +1,6 @@
 {
   "name": "@leecoocie/dsh-wechat-ops",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DeepSeek Harness plugin bundling the zero-dependency wechat-auto-ops-mcp core for multi-account WeChat Official Account draft operations.",
   "type": "module",
   "license": "MIT",

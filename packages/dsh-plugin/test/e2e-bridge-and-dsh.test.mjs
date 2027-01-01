@@ -102,7 +102,8 @@ test('real Cordis + ToolsService E2E: cold start -> upsert -> local_export outbo
     assert.ok(registeredNames.includes('wechat_ops_onboarding_status'))
     assert.ok(registeredNames.includes('wechat_ops_upsert_account_config'))
     assert.ok(registeredNames.includes('wechat_ops_push_wechat_tietu'))
-    assert.equal(registeredNames.length, 28)
+    assert.ok(registeredNames.includes('wechat_ops_apply_rule_update'))
+    assert.equal(registeredNames.length, 33)
 
     assert.equal(registeredSections.length, 1)
     assert.equal(registeredSections[0].name, 'plugin:wechat-ops')

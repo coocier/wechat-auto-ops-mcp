@@ -83,8 +83,14 @@ test('no tool exposes publish or delete-draft capability', () => {
 
 test('toolGroups, readonlyConfig, and account binding filter cleanly', () => {
   const defaultEnabled = selectEnabledTools(resolveConfig({}))
-  assert.equal(defaultEnabled.length, 28, 'Default groups (core+guides+logs) should expose 28 tools')
-  assert.equal(defaultEnabled.some(t => t.rawName === 'apply_rule_update'), false)
+  assert.equal(defaultEnabled.length, 33, 'Default groups (core+guides+logs+ruleIteration) should expose all 33 tools')
+  assert.equal(defaultEnabled.some(t => t.rawName === 'apply_rule_update'), true)
+
+  const withoutRuleIteration = selectEnabledTools(resolveConfig({
+    toolGroups: { ruleIteration: false },
+  }))
+  assert.equal(withoutRuleIteration.length, 28, 'Disabling ruleIteration should expose 28 tools')
+  assert.equal(withoutRuleIteration.some(t => t.rawName === 'apply_rule_update'), false)
 
   const coreOnly = selectEnabledTools(resolveConfig({
     toolGroups: { core: true, guides: false, logs: false, ruleIteration: false },
