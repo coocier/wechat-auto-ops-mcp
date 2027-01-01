@@ -1,0 +1,80 @@
+{
+  "name": "@leecoocie/dsh-wechat-ops",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness plugin bundling the zero-dependency wechat-auto-ops-mcp core for multi-account WeChat Official Account draft operations.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "python",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "wechat",
+    "mcp",
+    "automation",
+    "draft"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/coocier/wechat-auto-ops-mcp.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "homepage": "https://github.com/coocier/wechat-auto-ops-mcp",
+  "bugs": {
+    "url": "https://github.com/coocier/wechat-auto-ops-mcp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.4.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "sync:python": "node scripts/sync-python.mjs",
+    "build": "npm run sync:python && tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test test/contract-and-security.test.mjs test/market-index.test.mjs test/e2e-bridge-and-dsh.test.mjs",
+    "test:cli": "npm run build && node --test test/dsh-cli-smoke.test.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.2"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-system-prompt": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-plugin-market-index": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

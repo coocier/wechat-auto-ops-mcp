@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "title": {
+    "en": "WeChat Auto Ops Plugin Index",
+    "zh": "公众号运营助手插件索引"
+  },
+  "description": {
+    "en": "Installable DeepSeek Harness bundle for draft-only multi-account WeChat Official Account operations.",
+    "zh": "面向多公众号草稿箱运营（只建草稿绝不发表）的 DeepSeek Harness 插件索引。"
+  },
+  "metadata": {
+    "categories": {
+      "automation": {
+        "title": {
+          "en": "Automation & Ops",
+          "zh": "自动化与运营"
+        }
+      }
+    },
+    "labels": {
+      "draft-only": {
+        "title": {
+          "en": "Draft Only",
+          "zh": "仅建草稿"
+        }
+      },
+      "mcp-bundled": {
+        "title": {
+          "en": "Bundled MCP",
+          "zh": "内置 MCP"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@leecoocie/dsh-wechat-ops",
+      "title": {
+        "en": "WeChat Auto Ops",
+        "zh": "多公众号草稿箱运营"
+      },
+      "description": {
+        "en": "Bundles the zero-dependency wechat-auto-ops-mcp Python core with Schemastery config, tool-group context control, Outbox 40164 recovery, and @deepseek-ai/dsh-schedule guidance.",
+        "zh": "内置零第三方依赖的 wechat-auto-ops-mcp Python 核心，提供图形化配置表单、按组开关工具省上下文、Outbox 防丢稿补推及官方定时调度联动指引。"
+      },
+      "author": "leecoocie",
+      "homepage": "https://github.com/coocier/wechat-auto-ops-mcp",
+      "repository": {
+        "url": "https://github.com/coocier/wechat-auto-ops-mcp",
+        "directory": "packages/dsh-plugin"
+      },
+      "metadata": {
+        "category": "automation",
+        "keywords": [
+          "dsh-plugin",
+          "deepseek-harness",
+          "wechat",
+          "mcp",
+          "automation",
+          "draft"
+        ],
+        "labels": [
+          "draft-only",
+          "mcp-bundled"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798812000,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.4.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}

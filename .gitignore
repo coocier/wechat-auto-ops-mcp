@@ -29,3 +29,8 @@ wechat-ops.yml
 .idea/
 .vscode/
 .DS_Store
+
+# Node / DSH plugin build & staging
+node_modules/
+packages/dsh-plugin/python/
+packages/dsh-plugin/*.tgz

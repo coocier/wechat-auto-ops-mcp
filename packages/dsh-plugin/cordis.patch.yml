@@ -1,0 +1,3 @@
+- insert:
+    - id: wechat-ops
+      name: '@leecoocie/dsh-wechat-ops'
