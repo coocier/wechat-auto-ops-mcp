@@ -19,6 +19,7 @@
 | 你的目标 | 从哪里开始 |
 | --- | --- |
 | 在 DeepSeek Harness 中一键安装插件（免 clone、免 pip） | [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md) |
+| 在 Claude Code 中通过 `/plugin` 一键安装（走 PyPI `uvx`） | [packages/claude-plugin/README.md](packages/claude-plugin/README.md) |
 | 直接照抄一条 7x24 无人值守全自动流水线（推荐） | [pipelines/muse/README.md](pipelines/muse/README.md) |
 | 只拿核心 stdio MCP，接到自己喜欢的 AI 工具上 | [docs/core-mcp.md](docs/core-mcp.md) |
 | 看看其他 AI 工具自建自动化会踩哪些坑 | 下方「其他平台踩坑笔记」 |
@@ -74,12 +75,24 @@ dsh plugin --profile web add @leecoocie/dsh-wechat-ops@0.1.1
 
 配置项说明、默认开启的 4 组 33 个工具（含 `ruleIteration`）以及 `@deepseek-ai/dsh-schedule` 定时运营联动用法，见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)。
 
+## Claude Code Plugin 一键安装
+
+基于 PyPI [`wechat-auto-ops-mcp`](https://pypi.org/project/wechat-auto-ops-mcp/)（需安装 `uv`），零代码复用核心服务：
+
+```text
+/plugin marketplace add coocier/wechat-auto-ops-mcp
+/plugin install wechat-auto-ops@wechat-auto-ops
+```
+
+详情见 [packages/claude-plugin/README.md](packages/claude-plugin/README.md)。
+
 ## 文档导航
 
 ### 核心服务、DSH 插件与 Muse 流水线
 - [docs/core-mcp.md](docs/core-mcp.md)：核心 MCP 契约（33 个工具、9 个 CLI 子命令、3 种 `delivery_mode`、`ImageRef` 与环境变量）
 - [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)：DeepSeek Harness 插件安装、配置与定时联动
 - [packages/dsh-plugin/MARKET_SUBMISSION.md](packages/dsh-plugin/MARKET_SUBMISSION.md)：DSH 插件发布与市场上架清单
+- [packages/claude-plugin/README.md](packages/claude-plugin/README.md)：Claude Code Plugin 安装与技能说明
 - [pipelines/muse/README.md](pipelines/muse/README.md)：Muse 云主机 + `ssh_bridge` 全流程搭建与验收
 - [pipelines/muse/prompts.md](pipelines/muse/prompts.md)：直接发给 Muse 的 4 组提示词
 - [docs/troubleshooting.md](docs/troubleshooting.md)：常见死坑与报错排错表

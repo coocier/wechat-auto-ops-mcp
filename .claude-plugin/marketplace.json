@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "wechat-auto-ops",
+  "version": "1.0.0",
+  "description": "Multi-account WeChat Official Account draft-only operations plugin powered by the PyPI wechat-auto-ops-mcp stdio server.",
+  "owner": {
+    "name": "coocier"
+  },
+  "plugins": [
+    {
+      "name": "wechat-auto-ops",
+      "description": "Draft-only WeChat Official Account operations MCP server (33 tools, 3-layer rule inheritance, de-AI-ification, Outbox 40164 recovery) via uvx wechat-auto-ops-mcp serve.",
+      "author": {
+        "name": "coocier"
+      },
+      "source": "./packages/claude-plugin",
+      "category": "productivity"
+    }
+  ]
+}

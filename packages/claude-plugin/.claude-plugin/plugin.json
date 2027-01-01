@@ -1,0 +1,17 @@
+{
+  "name": "wechat-auto-ops",
+  "version": "1.0.0",
+  "description": "Draft-only multi-account WeChat Official Account operations MCP plugin backed by PyPI wechat-auto-ops-mcp (uvx).",
+  "author": {
+    "name": "coocier"
+  },
+  "repository": "https://github.com/coocier/wechat-auto-ops-mcp",
+  "license": "MIT",
+  "keywords": [
+    "wechat",
+    "mcp",
+    "automation",
+    "draft",
+    "official-account"
+  ]
+}
