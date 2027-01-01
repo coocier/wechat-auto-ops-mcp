@@ -4,6 +4,7 @@
 
 本项目把「核心能力」和「平台自动化流水线」彻底拆开：
 - **核心 MCP 服务（`src/wechat_ops_mcp/`）**：平台无关的 stdio MCP，包含多号档案、三层规则继承、去 AI 味、防重复日志、草稿箱读写、Outbox 防丢稿补推和服务端生图句柄（`asset://`）。不管你用什么 AI 工具，都可以直接拿走这一层自己编排自动化。
+- **DeepSeek Harness 插件（`packages/dsh-plugin/`）**：已发布到 npm 为 [`@leecoocie/dsh-wechat-ops`](https://www.npmjs.com/package/@leecoocie/dsh-wechat-ops)。以薄壳 TypeScript Cordis 插件直接打包零依赖 Python 核心（免 `git clone`、免 `pip install`），提供 Schemastery 图形化配置、4 组可开关工具与 `@deepseek-ai/dsh-schedule` 定时联动指引。
 - **官方流水线（`pipelines/muse/`）**：代码和流程层面只维护完成度最高的 **Muse + `ssh_bridge`** 这一条 7x24 无人值守路径。
 - **其他平台踩坑笔记（`docs/platform-notes/`）**：只写实测坑点、瓶颈和自建思路，仓库内不做多平台代码适配。
 
@@ -17,6 +18,7 @@
 
 | 你的目标 | 从哪里开始 |
 | --- | --- |
+| 在 DeepSeek Harness 中一键安装插件（免 clone、免 pip） | [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md) |
 | 直接照抄一条 7x24 无人值守全自动流水线（推荐） | [pipelines/muse/README.md](pipelines/muse/README.md) |
 | 只拿核心 stdio MCP，接到自己喜欢的 AI 工具上 | [docs/core-mcp.md](docs/core-mcp.md) |
 | 看看其他 AI 工具自建自动化会踩哪些坑 | 下方「其他平台踩坑笔记」 |
@@ -37,10 +39,24 @@ wechat-ops serve           # 启动核心 stdio MCP 服务（加 --account <id> 
 - Muse 云主机：`delivery_mode: ssh_bridge`（密钥只放固定 IP 服务器，见 [pipelines/muse/README.md](pipelines/muse/README.md)）。
 - 本机或固定 IP 机器直连：`delivery_mode: direct` + `wechat-ops set-secret --account <account_id>`。
 
+## DeepSeek Harness 插件一键安装
+
+已发布至 npm：[`@leecoocie/dsh-wechat-ops`](https://www.npmjs.com/package/@leecoocie/dsh-wechat-ops)（需要 Node `>= 20`、DSH `>= 0.4.0-rc.2`、`Python >= 3.9`）。
+
+```bash
+dsh plugin --profile web add @leecoocie/dsh-wechat-ops
+# 新版本发布未满 24 小时时可显式指定版本号安装：
+dsh plugin --profile web add @leecoocie/dsh-wechat-ops@0.1.1
+```
+
+配置项说明、默认开启的 4 组 33 个工具（含 `ruleIteration`）以及 `@deepseek-ai/dsh-schedule` 定时运营联动用法，见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)。
+
 ## 文档导航
 
-### 核心服务与 Muse 流水线
+### 核心服务、DSH 插件与 Muse 流水线
 - [docs/core-mcp.md](docs/core-mcp.md)：核心 MCP 契约（33 个工具、9 个 CLI 子命令、3 种 `delivery_mode`、`ImageRef` 与环境变量）
+- [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)：DeepSeek Harness 插件安装、配置与定时联动
+- [packages/dsh-plugin/MARKET_SUBMISSION.md](packages/dsh-plugin/MARKET_SUBMISSION.md)：DSH 插件发布与市场上架清单
 - [pipelines/muse/README.md](pipelines/muse/README.md)：Muse 云主机 + `ssh_bridge` 全流程搭建与验收
 - [pipelines/muse/prompts.md](pipelines/muse/prompts.md)：直接发给 Muse 的 4 组提示词
 - [docs/troubleshooting.md](docs/troubleshooting.md)：常见死坑与报错排错表
@@ -54,6 +70,7 @@ wechat-ops serve           # 启动核心 stdio MCP 服务（加 --account <id> 
 
 ```bash
 PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -v
+cd packages/dsh-plugin && npm test
 ```
 
 License: MIT
